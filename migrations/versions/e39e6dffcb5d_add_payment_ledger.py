@@ -54,6 +54,64 @@ historical backfill exists, destructive-refusing by design:
   be correct. _verify_reconstruction then checks every ledger payment entry
   maps to exactly one payments row before anything is dropped.
 
+  **SQLite foreign keys.** The DDL below drops ``orders`` (Alembic batch
+  mode, because SQLite cannot drop a CHECK or a column in place) and drops
+  ``payment_ledger_entries``. SQLite's ``DROP TABLE`` runs an implicit
+  ``DELETE FROM`` while foreign keys are enforced, which fires the parent's
+  ON DELETE actions: ``orders`` has three RESTRICT children (``payments``,
+  ``stock_movements``, ``payment_ledger_entries``) that make the drop fail
+  outright and one CASCADE child (``order_items``) whose rows would be
+  deleted without a word, and ``payment_ledger_entries`` references itself
+  through ``reversed_entry_id`` with RESTRICT, so its own refund rows block
+  its drop. ``_sqlite_foreign_keys_disabled`` therefore holds enforcement off
+  across the write phase: it refuses before any DDL if the pragma cannot be
+  changed (SQLite ignores the change inside a transaction and reports no
+  error, so every write is read back), runs ``PRAGMA foreign_key_check``
+  before the one commit and rolls the whole downgrade back on a violation,
+  and restores enforcement -- verified -- on the success and failure paths
+  alike, so the connection cannot go back to the pool unenforced. MySQL is
+  untouched by all of this: it alters in place and enforces throughout.
+
+  **The write phase is atomic; the write phase plus Alembic's version stamp
+  is not.** Restoring the pragma means ending the transaction, so the write
+  phase commits inside this function -- before Alembic updates
+  ``alembic_version``. Everything up to that commit is one unit: a preflight
+  refusal, a failed reconstruction, a failed verification, a failed DDL
+  statement or a ``PRAGMA foreign_key_check`` violation rolls back the
+  reconstruction and the DDL together and leaves the revision exactly where
+  it was. What is *not* covered is the gap after that commit:
+
+    the downgrade's schema and data changes are complete and committed, the
+    process then dies before Alembic stamps the previous revision, and
+    ``alembic_version`` still reads ``e39e6dffcb5d`` over a database whose
+    schema is already downgraded -- ``payment_ledger_entries`` dropped and
+    ``orders.amount_settled`` gone.
+
+  A plain retry cannot recover this. ``downgrade`` would run again and
+  ``_preflight_downgrade`` would fail reading a ``payment_ledger_entries``
+  that is no longer there (``no such table``), which is a driver error, not
+  one of this module's refusals. Recovery is an operator step: with the
+  application stopped, confirm against a backup that the downgrade did in
+  fact complete -- ``payment_ledger_entries`` absent, ``orders`` present
+  without ``amount_settled``, every order, order item and payment row still
+  there, ``PRAGMA foreign_key_check`` empty, and ``payments`` carrying the
+  reconstruction the ledger implied -- and only then stamp the previous
+  revision by hand (``flask db stamp c2d5f8a1b3e6``). Stamping without that
+  verification would hide a half-applied schema behind a version number that
+  claims otherwise. If the check does not hold, restore the backup instead.
+
+  MySQL has always had a wider version of this gap (its DDL commits
+  statement by statement) and the paragraph below says so; what is new on
+  SQLite is only that the boundary now falls between the write phase and the
+  stamp rather than after both.
+
+  Until this was added the downgrade could only run on a connection that was
+  not enforcing foreign keys, which on SQLite is what migration c2d5f8a1b3e6
+  leaves behind by accident. The upgrade path above rebuilds ``orders`` the
+  same way and has the same exposure; it is left as it is here, since
+  c2d5f8a1b3e6 runs immediately before it and an installation's chained
+  upgrade therefore meets it with enforcement already off.
+
   **MySQL DDL implicitly commits.** The preflight, reconstruction and
   verification above run as ordinary DML before any DDL statement in this
   function, so on both SQLite and MySQL they succeed or fail together inside
@@ -71,8 +129,13 @@ Written by hand, following the conventions in 2d9f3b20045f (hand-written
 migrations) and c3a9d7e21f58 / e5b8c1d4f7a2 (conditional-presence CHECK
 constraints, FK-backed ledger tables).
 """
+import contextlib
+import logging
+
 from alembic import op
 import sqlalchemy as sa
+
+logger = logging.getLogger('alembic.runtime.migration')
 
 
 # revision identifiers, used by Alembic.
@@ -86,7 +149,139 @@ class LedgerDowngradeRefused(RuntimeError):
     """Raised by _preflight_downgrade or _verify_reconstruction when the
     ledger holds (or, after reconstruction, would lose) something the legacy
     payments schema cannot represent. Every check that raises this is
-    read-only up to the point it raises -- see the module docstring."""
+    read-only up to the point it raises -- see the module docstring.
+
+    Also raised by _sqlite_foreign_keys_disabled, before any destructive DDL,
+    when SQLite foreign-key enforcement cannot be turned off safely, and after
+    the rebuild when PRAGMA foreign_key_check reports a violation (in which
+    case the whole downgrade is rolled back first)."""
+
+
+class LedgerDowngradeForeignKeysNotRestored(RuntimeError):
+    """SQLite foreign-key enforcement could not be turned back on after the
+    downgrade. The downgrade itself is in place; this connection must not be
+    reused."""
+
+
+# --- SQLite: foreign-key enforcement around the downgrade's rebuild ----------------------
+#
+# The downgrade's DDL drops `orders` (Alembic batch mode: copy, DROP, rename --
+# SQLite cannot drop a CHECK or a column in place) and drops
+# `payment_ledger_entries`. SQLite's DROP TABLE performs an implicit DELETE FROM
+# when enforcement is on, which fires the parent's ON DELETE actions:
+# `orders` has three RESTRICT children (payments, stock_movements,
+# payment_ledger_entries) that make the drop fail, and one CASCADE child
+# (order_items) whose rows would be silently deleted; `payment_ledger_entries`
+# references itself through reversed_entry_id with RESTRICT, so dropping it
+# trips on its own refund rows. Enforcement is therefore held off across the
+# downgrade's write phase. These helpers are deliberately local to this
+# revision -- a revision file is a historical record, not a place to import a
+# shared framework from.
+
+
+def _raw(bind):
+    """The DBAPI connection behind ``bind``. SQLite's pragma state and its real
+    transaction state live there; SQLAlchemy's own ``in_transaction()`` reports
+    its logical transaction, which pysqlite does not share."""
+    return bind.connection.dbapi_connection
+
+
+def _pragma(bind, statement):
+    """One PRAGMA, on the DBAPI connection, returning its first value (None for
+    a write). Not routed through SQLAlchemy, so nothing on the way can open a
+    transaction -- inside one, SQLite ignores a foreign_keys write silently."""
+    cursor = _raw(bind).cursor()
+    try:
+        cursor.execute(statement)
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+    return None if row is None else row[0]
+
+
+def _foreign_keys_on(bind):
+    return bool(_pragma(bind, 'PRAGMA foreign_keys'))
+
+
+def _end_transaction(bind, rollback):
+    """End pysqlite's implicit transaction, if it opened one. ``bind.commit()``
+    is not used: Alembic owns the SQLAlchemy-level transaction."""
+    raw = _raw(bind)
+    if raw.in_transaction:
+        if rollback:
+            raw.rollback()
+        else:
+            raw.commit()
+
+
+def _set_foreign_keys(bind, enabled):
+    """Write the pragma and read it back; the read-back is the only proof it
+    took. Returns whether the state is now the one asked for."""
+    _pragma(bind, 'PRAGMA foreign_keys=' + ('ON' if enabled else 'OFF'))
+    return _foreign_keys_on(bind) is enabled
+
+
+def _foreign_key_violations(bind):
+    cursor = _raw(bind).cursor()
+    try:
+        cursor.execute('PRAGMA foreign_key_check')
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+
+
+@contextlib.contextmanager
+def _sqlite_foreign_keys_disabled(bind):
+    """Hold SQLite foreign-key enforcement off for the downgrade's write phase,
+    proving at each step that the pragma did what it was told, and put
+    enforcement back before the connection can return to the pool. No-op on
+    MySQL, which alters in place and enforces its own constraints throughout."""
+    if bind.dialect.name != 'sqlite':
+        yield
+        return
+
+    _end_transaction(bind, rollback=False)
+    if _raw(bind).in_transaction:
+        raise LedgerDowngradeRefused(
+            'a transaction is still open on the migration connection, and SQLite silently '
+            'ignores a PRAGMA foreign_keys change inside one; refusing before any DDL. '
+            'Nothing was changed.')
+    if not _set_foreign_keys(bind, False):
+        raise LedgerDowngradeRefused(
+            'SQLite foreign-key enforcement could not be turned off, so rebuilding orders '
+            'would delete order_items rows through ON DELETE CASCADE and fail on the '
+            'RESTRICT children; refusing before any DDL. Nothing was changed.')
+
+    failed = False
+    try:
+        yield
+        violations = _foreign_key_violations(bind)
+        if violations:
+            failed = True
+            _end_transaction(bind, rollback=True)
+            raise LedgerDowngradeRefused(
+                f'the downgrade left {len(violations)} referential violation(s), the first '
+                f'being {violations[0]}; it was rolled back in full and foreign-key '
+                f'enforcement restored.')
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        try:
+            _end_transaction(bind, rollback=failed)
+            if not _set_foreign_keys(bind, True):
+                raise LedgerDowngradeForeignKeysNotRestored(
+                    'SQLite foreign-key enforcement could not be restored after the payment '
+                    'ledger downgrade. Restart the application before using this database.')
+        except BaseException as restore_error:
+            if not failed:
+                raise
+            # An error is already on its way out and it is the one the operator
+            # needs; report this one rather than replacing it.
+            logger.critical(
+                'payment ledger downgrade: the downgrade failed AND SQLite foreign-key '
+                'enforcement could not be restored (%s). This connection is not enforcing '
+                'foreign keys; stop the application before using this database.', restore_error)
 
 
 _BACKFILL_PAYMENT_ENTRIES_SQL = """
@@ -325,12 +520,25 @@ def downgrade():
     # module docstring for why the DDL that follows is not part of this same
     # atomic unit on MySQL.
     _preflight_downgrade(bind)
-    _reconstruct_payments_from_ledger(bind)
-    _verify_reconstruction(bind)
 
-    with op.batch_alter_table('orders', schema=None) as batch_op:
-        batch_op.drop_constraint('ck_orders_amount_settled_within_total', type_='check')
-        batch_op.drop_constraint('ck_orders_amount_settled_nonnegative', type_='check')
-        batch_op.drop_column('amount_settled')
+    # On SQLite the write phase runs with foreign-key enforcement held off and
+    # a single PRAGMA foreign_key_check before it commits, so the DML and the
+    # DDL below stand or fall together -- a refusal, a verification failure or
+    # a violation rolls back everything in here. That commit happens inside
+    # this function, though, because the pragma cannot be restored inside a
+    # transaction: it precedes Alembic's own version stamp, and a crash in
+    # between leaves a downgraded schema still labelled e39e6dffcb5d, which
+    # only an operator can resolve. See the module docstring ("The write phase
+    # is atomic; the write phase plus Alembic's version stamp is not") and
+    # _sqlite_foreign_keys_disabled for why the DDL cannot run with enforcement
+    # on at all. No-op on MySQL: its path through here is unchanged.
+    with _sqlite_foreign_keys_disabled(bind):
+        _reconstruct_payments_from_ledger(bind)
+        _verify_reconstruction(bind)
 
-    op.drop_table('payment_ledger_entries')
+        with op.batch_alter_table('orders', schema=None) as batch_op:
+            batch_op.drop_constraint('ck_orders_amount_settled_within_total', type_='check')
+            batch_op.drop_constraint('ck_orders_amount_settled_nonnegative', type_='check')
+            batch_op.drop_column('amount_settled')
+
+        op.drop_table('payment_ledger_entries')

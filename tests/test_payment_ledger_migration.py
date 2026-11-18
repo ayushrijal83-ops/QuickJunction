@@ -11,6 +11,7 @@ models, by design)."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pathlib
 import sys
@@ -34,6 +35,7 @@ from migrations.versions.e39e6dffcb5d_add_payment_ledger import (  # noqa: E402
 )
 
 PRE_REVISION = "c2d5f8a1b3e6"
+LEDGER_REVISION = "e39e6dffcb5d"      # this module's own revision
 
 
 def _app(tmp_path, name: str):
@@ -519,3 +521,304 @@ def test_mysql_downgrade_refuses_on_adjustment(_cleanup_shared_mysql_schema):
         assert "payment_ledger_entries" in sa.inspect(db.engine).get_table_names()
         db.session.remove()
         db.engine.dispose()
+
+
+# --- the downgrade with SQLite foreign keys actually enforced -----------------------------
+#
+# The downgrade's DDL rebuilds `orders` (batch mode: copy, DROP, rename) and
+# drops `payment_ledger_entries`. SQLite's DROP TABLE runs an implicit DELETE
+# FROM while enforcement is on, firing the parent's ON DELETE actions: the
+# three RESTRICT children of `orders` (payments, stock_movements,
+# payment_ledger_entries) make the drop fail, the CASCADE child (order_items)
+# would lose its rows silently, and the ledger's own reversed_entry_id
+# self-reference blocks its drop. Until the migration took control of the
+# pragma, the downgrade only worked on a connection that was not enforcing --
+# which on SQLite is what migration c2d5f8a1b3e6 leaves behind by accident, and
+# what the S1 revision (6c2d9e4f7a13) stopped handing on.
+#
+# Every test here forces enforcement on rather than trusting the pooled
+# connection's state.
+
+
+@contextlib.contextmanager
+def _foreign_keys_enforced():
+    """Every connection the engine hands out enforces foreign keys. Yields the
+    list of pragma values connections carried back to the pool, so a test can
+    show the downgrade restored enforcement before releasing its connection."""
+    returned = []
+
+    def _on_checkout(dbapi_connection, record, proxy):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    def _on_checkin(dbapi_connection, record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys")
+        returned.append(cursor.fetchone()[0])
+        cursor.close()
+
+    db.session.remove()
+    db.engine.dispose()
+    sa.event.listen(db.engine, "checkout", _on_checkout)
+    sa.event.listen(db.engine, "checkin", _on_checkin)
+    try:
+        yield returned
+    finally:
+        sa.event.remove(db.engine, "checkout", _on_checkout)
+        sa.event.remove(db.engine, "checkin", _on_checkin)
+
+
+@contextlib.contextmanager
+def _fail_on(fragment):
+    """Make the first statement containing ``fragment`` fail, through the engine
+    Flask-Migrate's env.py uses (Alembic loads a revision file without
+    registering it in sys.modules, so the migration cannot be patched)."""
+    def raise_on(conn, cursor, statement, parameters, context, executemany):
+        if fragment in statement:
+            raise RuntimeError(f"simulated failure at: {fragment}")
+
+    sa.event.listen(db.engine, "before_cursor_execute", raise_on)
+    try:
+        yield
+    finally:
+        sa.event.remove(db.engine, "before_cursor_execute", raise_on)
+
+
+def _seed_order_item(conn, *, order_id, item_id=1, quantity=2, price="25.00"):
+    """`order_items` is the one ON DELETE CASCADE child of `orders`: the rows a
+    rebuild with enforcement on would delete without saying anything."""
+    conn.execute(sa.text(
+        "INSERT OR IGNORE INTO categories (id, name, is_active, created_at, updated_at) "
+        "VALUES (1, 'Mains', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"))
+    conn.execute(sa.text(
+        "INSERT OR IGNORE INTO menu_items (id, category_id, name, price, cuisine, spice_level, "
+        "dietary_type, is_available, created_at, updated_at) VALUES "
+        "(:iid, 1, 'Thali', :price, 'indian', 'medium', 'vegetarian', 1, CURRENT_TIMESTAMP, "
+        "CURRENT_TIMESTAMP)"), {"iid": item_id, "price": price})
+    conn.execute(sa.text(
+        "INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_snapshot, "
+        "quantity, line_total) VALUES (:oid, :iid, 'Thali', :price, :qty, :line)"),
+        {"oid": order_id, "iid": item_id, "price": price, "qty": quantity,
+         "line": f"{float(price) * quantity:.2f}"})
+
+
+def _seed_stock_movement(conn, *, order_id, ingredient_id=1):
+    """`stock_movements` is the third ON DELETE RESTRICT child of `orders`
+    named in the migration's docstring; a 'sale' movement is the one kind that
+    carries an order_id (ck_stock_movements_sale_has_order)."""
+    conn.execute(sa.text(
+        "INSERT OR IGNORE INTO ingredients (id, name, unit, current_quantity, created_at, "
+        "updated_at) VALUES (:iid, 'Rice', 'kg', 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
+        {"iid": ingredient_id})
+    conn.execute(sa.text(
+        "INSERT INTO stock_movements (ingredient_id, movement_type, quantity_change, "
+        "quantity_after, order_id, created_at) VALUES (:iid, 'sale', -1, 9, :oid, "
+        "CURRENT_TIMESTAMP)"), {"iid": ingredient_id, "oid": order_id})
+
+
+def _rows(sql):
+    with db.engine.connect() as conn:
+        return conn.execute(sa.text(sql)).all()
+
+
+def _pragma(statement):
+    with db.engine.connect() as conn:
+        return conn.execute(sa.text(statement)).scalar()
+
+
+def _trading_data():
+    """Every row the downgrade's DDL could destroy, by id."""
+    return {
+        "orders": _rows("SELECT id, user_id, status, subtotal, total FROM orders ORDER BY id"),
+        "order_items": _rows("SELECT id, order_id, menu_item_id, quantity, line_total "
+                             "FROM order_items ORDER BY id"),
+        "payments": _rows("SELECT order_id, method, amount, refunded_amount FROM payments "
+                          "ORDER BY order_id"),
+        "stock_movements": _rows("SELECT id, ingredient_id, order_id, quantity_change, "
+                                 "quantity_after FROM stock_movements ORDER BY id"),
+        "users": _rows("SELECT id, username FROM users ORDER BY id"),
+        "menu_items": _rows("SELECT id, name, price FROM menu_items ORDER BY id"),
+    }
+
+
+def _ledger_seed(conn):
+    _seed_legacy(conn, order_id=1, total="200.00", refunded="50.00", refund_reason="cold fries")
+    _seed_legacy(conn, order_id=2, user_id=2, total="75.50")
+    _seed_order_item(conn, order_id=1)
+    _seed_order_item(conn, order_id=2, quantity=1)
+    _seed_stock_movement(conn, order_id=1)
+
+
+def test_downgrade_with_foreign_keys_enforced_keeps_orders_and_their_children(tmp_path):
+    """The defect this fixes: the downgrade over populated data, on a
+    connection that enforces foreign keys the way a real installation's does."""
+    app = _upgraded(tmp_path, "fk_downgrade.db", _ledger_seed)
+    with app.app_context():
+        try:
+            before = _trading_data()
+            assert len(before["orders"]) == 2 and len(before["order_items"]) == 2
+            # All three ON DELETE RESTRICT children of `orders`, and its one
+            # CASCADE child, are populated before the rebuild.
+            assert len(before["payments"]) == 2 and len(before["stock_movements"]) == 1
+            assert _rows("SELECT COUNT(*) FROM payment_ledger_entries")[0][0] > 0
+
+            with _foreign_keys_enforced() as returned:
+                assert _pragma("PRAGMA foreign_keys") == 1
+                downgrade(revision=PRE_REVISION)
+
+                # Nothing deleted by CASCADE, nothing nulled, no id moved.
+                assert _trading_data() == before
+                # The downgrade still did its job.
+                inspector = sa.inspect(db.engine)
+                assert "payment_ledger_entries" not in inspector.get_table_names()
+                assert "amount_settled" not in {c["name"] for c in inspector.get_columns("orders")}
+                # Referential integrity, and enforcement, intact.
+                assert _rows("PRAGMA foreign_key_check") == []
+                assert _pragma("PRAGMA foreign_keys") == 1
+                db.session.remove()
+
+            assert returned and set(returned) == {1}, \
+                "every connection must go back to the pool enforcing foreign keys"
+
+            # Enforcement is live, not merely reported as on.
+            with pytest.raises((sa.exc.IntegrityError, sa.exc.OperationalError)):
+                with db.engine.begin() as conn:
+                    conn.execute(sa.text(
+                        "INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, "
+                        "unit_price_snapshot, quantity, line_total) VALUES "
+                        "(999999, 1, 'Ghost', 1.00, 1, 1.00)"))
+        finally:
+            db.session.remove()
+            db.engine.dispose()
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "the re-upgrade fails, not the downgrade: this revision's upgrade() rebuilds `orders` the "
+    "same way its downgrade does and has the same unhandled ON DELETE exposure. Reproducible "
+    "with no downgrade and no S1 involved -- upgrade c2d5f8a1b3e6 -> e39e6dffcb5d over populated "
+    "orders on an enforcing connection fails at DROP TABLE orders. Fixing the upgrade path was "
+    "not authorised with the downgrade fix; flip this to a plain test when it is."))
+def test_upgrade_downgrade_reupgrade_with_foreign_keys_enforced(tmp_path):
+    """The downgrade half of this round trip is covered unconditionally by
+    test_downgrade_with_foreign_keys_enforced_keeps_orders_and_their_children;
+    this test exists to pin the re-upgrade, which is still broken."""
+    app = _upgraded(tmp_path, "fk_roundtrip.db", _ledger_seed)
+    with app.app_context():
+        try:
+            before = _trading_data()
+            ledger_before = _rows("SELECT order_id, entry_type, amount, reason "
+                                  "FROM payment_ledger_entries ORDER BY id")
+            settled_before = _rows("SELECT id, amount_settled FROM orders ORDER BY id")
+            assert ledger_before and settled_before
+
+            with _foreign_keys_enforced() as returned:
+                downgrade(revision=PRE_REVISION)
+                assert "payment_ledger_entries" not in sa.inspect(db.engine).get_table_names()
+                assert _trading_data() == before
+                assert _rows("PRAGMA foreign_key_check") == []
+
+                db.session.remove()
+                upgrade()
+                # The ledger is rebuilt from the reconstructed legacy rows, and
+                # the settlement backfill lands where it did the first time.
+                assert _rows("SELECT order_id, entry_type, amount, reason "
+                             "FROM payment_ledger_entries ORDER BY id") == ledger_before
+                assert _rows("SELECT id, amount_settled FROM orders ORDER BY id") == settled_before
+                assert _trading_data() == before
+                assert _rows("PRAGMA foreign_key_check") == []
+                assert _pragma("PRAGMA foreign_keys") == 1
+                db.session.remove()
+
+            assert returned and set(returned) == {1}
+        finally:
+            db.session.remove()
+            db.engine.dispose()
+
+
+@pytest.mark.parametrize("fragment", [
+    "DROP TABLE orders",
+    "ALTER TABLE _alembic_tmp_orders RENAME TO orders",
+    "DROP TABLE payment_ledger_entries",
+])
+def test_a_failed_downgrade_keeps_everything_and_restores_enforcement(tmp_path, fragment):
+    app = _upgraded(tmp_path, "fk_failure.db", _ledger_seed)
+    with app.app_context():
+        try:
+            before = _trading_data()
+            ledger_before = _rows("SELECT order_id, entry_type, amount FROM payment_ledger_entries "
+                                  "ORDER BY id")
+
+            with _foreign_keys_enforced() as returned:
+                with _fail_on(fragment):
+                    with pytest.raises(SystemExit):
+                        db.session.remove()
+                        downgrade(revision=PRE_REVISION)
+                db.session.remove()
+
+                # The ledger revision did not complete, and nothing it touches moved.
+                assert _trading_data() == before
+                assert _rows("SELECT order_id, entry_type, amount FROM payment_ledger_entries "
+                             "ORDER BY id") == ledger_before
+                # A failed ledger downgrade lands on this revision's own
+                # boundary: the chain above it is already stamped and
+                # committed, and this revision's write phase rolled back.
+                assert _pragma("SELECT version_num FROM alembic_version") == LEDGER_REVISION
+                assert _rows("PRAGMA foreign_key_check") == []
+                # The write phase was one transaction, so not even the batch
+                # working copy survives the rollback.
+                assert "_alembic_tmp_orders" not in sa.inspect(db.engine).get_table_names()
+                # Enforcement came back even though the downgrade failed.
+                assert _pragma("PRAGMA foreign_keys") == 1
+                db.session.remove()
+
+                # ... and the retry completes.
+                downgrade(revision=PRE_REVISION)
+                assert _pragma("SELECT version_num FROM alembic_version") == PRE_REVISION
+                assert "payment_ledger_entries" not in sa.inspect(db.engine).get_table_names()
+                assert _trading_data() == before
+                assert _rows("PRAGMA foreign_key_check") == []
+                db.session.remove()
+
+            assert returned and set(returned) == {1}
+        finally:
+            db.session.remove()
+            db.engine.dispose()
+
+
+def test_a_refused_downgrade_with_enforcement_on_changes_nothing(tmp_path):
+    """A preflight refusal still leaves the ledger, the legacy rows and
+    foreign-key enforcement exactly as they were."""
+    app = _upgraded(tmp_path, "fk_refusal.db", _ledger_seed)
+    with app.app_context():
+        try:
+            with db.engine.begin() as conn:
+                conn.execute(sa.text(
+                    "INSERT INTO payment_ledger_entries (order_id, entry_type, amount, "
+                    "recorded_by_id, created_at) VALUES (1, 'adjustment', 5.00, 1, "
+                    "CURRENT_TIMESTAMP)"))
+            before = _trading_data()
+            ledger_before = _rows("SELECT order_id, entry_type, amount FROM payment_ledger_entries "
+                                  "ORDER BY id")
+
+            with _foreign_keys_enforced() as returned:
+                with db.engine.connect() as conn, pytest.raises(LedgerDowngradeRefused,
+                                                                match="adjustment/correction"):
+                    _preflight_downgrade(conn)
+                with pytest.raises(SystemExit):
+                    db.session.remove()
+                    downgrade(revision=PRE_REVISION)
+                db.session.remove()
+
+                assert "payment_ledger_entries" in sa.inspect(db.engine).get_table_names()
+                assert _trading_data() == before
+                assert _rows("SELECT order_id, entry_type, amount FROM payment_ledger_entries "
+                             "ORDER BY id") == ledger_before
+                assert _pragma("PRAGMA foreign_keys") == 1
+                assert _rows("PRAGMA foreign_key_check") == []
+                db.session.remove()
+
+            assert returned and set(returned) == {1}
+        finally:
+            db.session.remove()
+            db.engine.dispose()
