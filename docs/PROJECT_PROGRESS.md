@@ -5578,9 +5578,171 @@ no new guard). Documentation closure (after CI run `44011403083`):
 
 ## Next
 
-**O3.6 -- the next step of the approved O3 implementation sequence.** Not
-started; it waits for review and explicit approval. Its open decisions are
-listed above under "O3.6 dependencies and open architectural decisions". O3
-as a whole is not complete.
+**O3.6 -- the next step of the approved O3 implementation sequence.** Its
+shadow-mode part (AUTH-011) is implemented below; the rest of O3.6 is not
+started. Its open decisions are listed above under "O3.6 dependencies and
+open architectural decisions". O3 as a whole is not complete.
+
+---
+
+# O3.6 (part) -- Workforce Authorization Shadow Mode (AUTH-011, D-AUTH-05)
+
+**Implemented, not approved and not committed.** Enforcement is **not**
+enabled: `require_role` on `users.role` remains the only authoritative
+authorization decision, and the runtime grant maps
+(`ORGANIZATION_ROLE_GRANTS`, `BRANCH_ROLE_GRANTS`) are still empty.
+
+## What this adds
+
+`app/services/authz_shadow.py` evaluates the approved O3.5 policy
+(`app/utils/role_matrix.py`) against the O3.4 membership resolver
+(`app/services/auth_context.py`) for every workforce request, compares its
+answer with the authoritative one, and records only a disagreement, as one
+`authz_shadow_disagreement` audit row. Agreement is silent. The full
+description -- integration point, how the answer is reached, what the row
+holds, how to investigate one, failure handling, cost, and the conditions
+that must hold before enforcement may be enabled -- is in
+`docs/SECURITY.md` section 4.1.
+
+**Integration point:** one call in `require_role`'s wrapper
+(`_shadow_check`, `app/utils/authorization.py`), after the authoritative
+answer is computed and never read by it. Every workforce route already
+passes through that decorator, so no route, view, service or other
+decorator changed. Only the 54 workforce `(method, rule)` pairs in
+`ROUTE_PERMISSIONS` are shadowed; customer, public, shared-account and
+anonymous requests are not evaluated at all.
+
+**Membership-role grants are not unioned with compatibility grants**
+(D-AUTH-02) inside this evaluation: a Branch Manager cannot reach
+`refunds.create` or any other Admin-only permission through a global-role
+fallback. Any context the resolver refuses is a fail-closed deny.
+
+## Not in this work
+
+R1-R3 target restrictions and the R5 discount cap stay
+`Enforcement.NOT_ENFORCED` metadata: the target account id and the resolved
+role's discount cap are *recorded* on each decision for the investigation
+AUTH-012/AUTH-013 will need, and neither changes the shadow answer.
+AUTH-006 is untouched, so the resolver still refuses a stored `owner`
+(`unexpected_owner`) and `manager` (`role_mismatch`); in a request those
+roles can therefore only appear as fail-closed denials, and the policy side
+of both is covered by testing `decide()` with a context built directly.
+
+## Verification
+
+`tests/test_authz_shadow.py` (76 tests): the route map pinned against
+`tests/test_permissions.py`; `decide()` for all five global roles and all
+four membership roles; every resolver refusal code becoming a fail-closed
+deny; membership, branch and target context from real rows; agreement
+silent across the workforce route matrix; both disagreement directions
+recorded without changing the response; status codes unchanged; no row but
+the audit row written; a refund unaffected; evaluator and audit failures
+invisible to the request; and the two-SELECT query cost.
+
+Ten of those 76 are the security-review remediation (section "Security
+review remediation" below): three proving a shadow stage that cannot even
+be imported leaves an allow, a denial and a customer route exactly as they
+were; five pinning HEAD normalization; one proving the audit payload's
+`target_user_id` really is the id Flask parsed from the URL; and one
+proving a disagreement on a state-changing route leaves that route's own
+change, audit row and session intact.
+
+Changed on purpose, each listed: `tests/test_role_matrix.py`'s two
+inertness checks. The policy now has exactly one production reader
+(the shadow evaluator, named explicitly in the test), and building the
+application loads it. What still holds, and is the real guarantee that
+enforcement is off, is that loading it changes no grant map, no scope and
+no `permissions_for()` answer.
+
+Full SQLite suite at this point: 3497 passed, 70 skipped, 1 xfailed, exit 0.
+**SQLite only -- no MySQL run.**
+
+## Files changed
+
+New: `app/services/authz_shadow.py`, `tests/test_authz_shadow.py`. Changed:
+`app/utils/authorization.py` (the `_shadow_check` adapter and one call in
+`require_role`), `app/utils/role_matrix.py` (docstring: it has a reader
+now), `tests/test_role_matrix.py` (the two inertness checks),
+`docs/SECURITY.md`, `docs/PROJECT_PROGRESS.md`.
+
+Security-review remediation touched the same set and nothing else:
+`app/utils/authorization.py` (`_shadow_check`'s failure boundary now
+encloses the import), `app/services/authz_shadow.py` (`permission_for()`
+answers HEAD through GET), `tests/test_authz_shadow.py` (ten tests),
+`docs/SECURITY.md` and `docs/PROJECT_PROGRESS.md`. No route, view, service,
+model, migration or payment-ledger code changed; no enforcement switched
+on.
+
+`docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md` is **not** updated:
+AUTH-011's status line still reads `APPROVED, NOT STARTED`, and changing a
+requirement's recorded status there is a product-owner revision, not an
+implementation step.
+
+## Security review remediation
+
+The O3.6 security review returned **APPROVED WITH CONDITIONS**. It confirmed
+the authorization boundary intact -- the authoritative answer is computed
+first, the shadow result is discarded, and the 54 shadowed `(method, rule)`
+pairs are exactly the `staff`/`admin`-gated routes of the O3.1 baseline --
+and raised one required defect plus small gaps. Fixed here, in scope order:
+
+- **F1 (required).** The lazy import in `_shadow_check` sat *outside*
+  `shadow_check`'s failure boundary. Neither `app/services/authz_shadow.py`
+  nor the policy it reads is loaded when the application starts, so that
+  import runs inside a live request -- and `app/utils/role_matrix.py`
+  validates itself at import, raising `PolicyDefinitionError` for a
+  permission no role classifies. Such a failure escaped the decorator and
+  turned every role-gated route into a 500, workforce *and*
+  `customer_required` (the import ran before the route-map lookup). The
+  whole body of `_shadow_check` is now inside one `try/except Exception`
+  that logs a warning with the account id and the traceback through the
+  module's existing logger, and re-raises nothing. No audit row: this is an
+  operator-facing application log, not the trail.
+- **F2.** Flask adds HEAD to every GET rule and dispatches it to the same
+  view through the same gate, but reports `request.method` as `"HEAD"`, so
+  a HEAD request to a workforce route ran unshadowed. `permission_for()`
+  now answers HEAD through the rule's GET entry. The map stays GET-keyed --
+  one entry per route, no duplicated rows to drift apart -- and the audit
+  row still names the method actually served, so HEAD traffic stays
+  distinguishable from GET in the log.
+- **F6.** The audit payload's `target_user_id` had no end-to-end test: every
+  target test called `evaluate()` directly, and both disagreement tests used
+  a route with no URL parameter. A test now forces a disagreement on
+  `POST /admin/accounts/<int:user_id>/deactivate` through the real decorator
+  and asserts the row carries the parsed id. Verified to fail when the
+  extraction key is changed.
+- **F7.** A disagreement commits before the view body runs, and no test
+  combined that with a route that then writes. One now does, on the same
+  deactivate route: the change lands, the route's own audit row commits
+  exactly once, and the following requests still work.
+- **F9.** This section's test count was wrong (it read 65; 66 were
+  collected). Corrected, and it is now 76.
+
+**Deferred by decision, not fixed here:** F3 (no deduplication of repeated
+disagreement rows -- a persistent disagreement writes one row per request,
+and the kitchen board refreshes every 30s), F4 (a shadow failure leaves no
+audit trace, so an empty disagreement table cannot distinguish "the policy
+agrees" from "the evaluator is broken"), and F5 (R1-R3 target restrictions
+are recorded but not evaluated, so the disagreement log is not evidence
+about them). F8 is a release constraint, not a code change: the
+`authz_shadow_disagreement` value reaches the `ck_audit_logs_event_type`
+CHECK constraint only through the S1 migration
+`6c2d9e4f7a13_add_owner_slot_and_manager_roles.py`. **Shadow mode and that
+migration are one release.** Deployed without it, every disagreement insert
+fails the constraint -- caught, rolled back and logged, so fail-safe, but
+the disagreement is lost silently.
+
+Remediation test results (SQLite): `tests/test_authz_shadow.py` 76 passed,
+exit 0. Authorization, permission, route-baseline and audit regressions
+re-run alongside; see the run recorded with this change. The full suite was
+not re-run for this narrowly scoped remediation, so the 3497-figure above
+stands as recorded at implementation time and is not re-asserted here.
+
+## Next
+
+Review and approval. Then the remaining O3.6 requirements, in their
+recorded dependency order -- AUTH-006 first, since nothing else can resolve
+an Owner or a Manager without it. Enforcement (AUTH-008) comes only after
+the disagreement log has been reviewed.
 
 ---

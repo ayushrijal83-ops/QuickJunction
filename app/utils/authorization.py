@@ -153,6 +153,64 @@ def login_required(view: Callable) -> Callable:
     return wrapped
 
 
+def _shadow_check(user: User, allowed: bool) -> None:
+    """O3.6 shadow mode (AUTH-011): the request adapter.
+
+    ``allowed`` is the authoritative answer, already decided by the caller
+    and never reconsidered here. This turns the request into the plain values
+    ``app.services.authz_shadow`` takes -- a service may not import Flask's
+    request object -- and hands them over; the service compares its own
+    policy answer with ``allowed``, records a disagreement if the two differ,
+    and swallows every failure of its own. Nothing is returned, so nothing
+    here can reach an authorization decision.
+
+    ``user_id`` comes from the matched URL rule, a value Flask has already
+    parsed and type-checked, never from a body or query string.
+
+    Imported inside the function on purpose: ``app.utils.permissions`` and
+    ``app.services.auth_context`` both import this module, so a module-scope
+    import would be circular.
+
+    **The whole body is inside the failure boundary, the import included**
+    (O3.6 review F1). Neither ``app.services.authz_shadow`` nor the workforce
+    permission policy it reads -- which validates itself at import and raises
+    ``PolicyDefinitionError`` on a definition it cannot accept -- is loaded
+    when the application starts: the first import happens here, inside a live
+    request. Before this guard, a policy that failed its own validation
+    escaped the decorator and turned every role-gated route -- workforce
+    *and* ``customer_required`` -- into a 500, because the import sat outside
+    ``shadow_check``'s own ``try``. Shadow mode may cost a log line, never a
+    response.
+
+    This module does **not** read that policy, and must not: the shadow
+    evaluator is its only production reader, and the policy's own test module
+    enforces that by listing the readers it allows by name -- which is why
+    nothing here names the policy module either.
+    """
+    try:
+        from app.services.authz_shadow import shadow_check
+
+        rule = request.url_rule
+        if rule is None:
+            return
+        shadow_check(
+            user, allowed,
+            route=f"{request.method} {rule.rule}",
+            target_user_id=(request.view_args or {}).get("user_id"),
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+        )
+    except Exception:            # noqa: BLE001 -- deliberately total: see the docstring
+        # Logged, never silent, and never re-raised. No identifiers beyond
+        # the account id: this is an operator-facing application log, not
+        # the audit trail. ``shadow_check`` rolls the session back after its
+        # own failures; a failure out here (an unimportable module, a
+        # missing request attribute) happens before the session is touched,
+        # so there is nothing to roll back.
+        logger.warning("Authorization shadow mode failed for user_id=%s; the authoritative "
+                       "decision is unaffected", getattr(user, "id", None), exc_info=True)
+
+
 def require_role(*roles: Role) -> Callable[[Callable], Callable]:
     """Require an authenticated user whose role is one of ``roles``.
 
@@ -168,7 +226,9 @@ def require_role(*roles: Role) -> Callable[[Callable], Callable]:
             user = get_current_user()
             if user is None:
                 return _unauthorized()
-            if user.role not in roles:
+            allowed = user.role in roles
+            _shadow_check(user, allowed)
+            if not allowed:
                 return _forbidden()
             return view(*args, **kwargs)
 

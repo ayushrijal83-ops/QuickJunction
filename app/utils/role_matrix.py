@@ -1,12 +1,18 @@
 """Workforce permission policy (O3.5): what each approved O3 membership role
 is *meant* to hold, written down and checked -- and **inert**.
 
-**Nothing reads this module.** No route, service, decorator or evaluation
-function imports it, and ``app/utils/permissions.py`` does not either. Every
-authorization decision is still made by ``permissions_for()`` from
-``COMPATIBILITY_GRANTS`` (and the role grant maps, which stay empty), exactly
-as before O3.5. ``tests/test_role_matrix.py`` proves that importing this
-module changes no grant, map or answer.
+**Nothing enforces this module.** Every authorization decision is still made
+the way it was before O3.5: ``require_role`` on ``users.role`` for routes,
+and ``permissions_for()`` from ``COMPATIBILITY_GRANTS`` (the role grant maps
+stay empty). ``tests/test_role_matrix.py`` proves that importing this module
+changes no grant, map or answer, and that building the application does not
+load it.
+
+Since O3.6 it does have **one reader**: ``app/services/authz_shadow.py``
+evaluates this policy in shadow mode (AUTH-011, D-AUTH-05) alongside the
+authoritative check, to record where the two would disagree. That reader
+never grants or denies anything -- it discards its answer after comparing --
+so this policy is read, and still not enforced.
 
 What the module holds:
 

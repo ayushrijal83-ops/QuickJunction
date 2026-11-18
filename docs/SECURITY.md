@@ -129,6 +129,90 @@ def admin_only(): ...
   `/account/admin` were removed in M2 (§18); the auth-boundary tests use an
   equivalent blueprint registered only on the test app (`tests/conftest.py`).
 
+### 4.1 Authorization shadow mode (O3.6, AUTH-011)
+
+**`require_role` on `users.role` is the authoritative decision and the only
+one. Enforcement of the membership-role policy is NOT enabled.**
+
+Since O3.6 a second, membership-aware evaluation runs alongside it and is
+thrown away. `app/services/authz_shadow.py` answers the same question from
+the approved O3.5 policy (`app/utils/role_matrix.py`) and the O3.4
+membership resolver (`app/services/auth_context.py`), compares its answer
+with the authoritative one, and writes one `authz_shadow_disagreement`
+audit row when the two differ. Agreement is silent.
+
+- **Integration point.** One call, in `require_role`'s wrapper
+  (`_shadow_check` in `app/utils/authorization.py`), placed after the
+  authoritative answer is computed and never consulted by it. Every
+  workforce route already passes through that decorator, so no route, view,
+  service or other decorator was touched. A request whose `"METHOD /rule"`
+  is not one of the 54 workforce pairs in `ROUTE_PERMISSIONS` — every
+  customer, public and shared-account route — is not evaluated at all, and
+  neither is an anonymous request. `HEAD` is answered through the rule's
+  `GET` entry: Flask adds HEAD to every GET rule and dispatches it to the
+  same view through the same gate while reporting `request.method` as
+  `"HEAD"`, so without that normalization a HEAD request to a workforce
+  route ran unshadowed. The audit row still names the method served.
+- **How the shadow answer is reached.** The account's membership role alone
+  decides: an organization role answers through `ORGANIZATION_ROLE_POLICY`,
+  a branch role through `BRANCH_ROLE_POLICY`. Compatibility grants are not
+  consulted and **not unioned in** (D-AUTH-02), which is what stops a Branch
+  Manager reaching an Admin-only permission such as `refunds.create` through
+  a global-role fallback. Any context the resolver refuses — missing,
+  revoked, ambiguous or inconsistent membership, wrong organization or
+  branch, unreadable rows — is a **fail-closed deny** carrying the
+  resolver's code, never an allow.
+- **What a disagreement row holds.** The permission, the route, both
+  answers, the reason code, the global and membership roles, the
+  organization and branch ids, the target account id for a target-sensitive
+  permission, and the resolved role's discount cap. No username, email,
+  password, token, session value, cookie or request body — `record_event`
+  refuses the sensitive key names outright and the payload is ids, codes and
+  role names only. The row is written with `success=True`: the authoritative
+  decision stood, so nothing was refused; the row is an observation.
+- **Investigating one.** Read `/admin/audit`, or query `audit_logs` for
+  `event_type = 'authz_shadow_disagreement'`, and group by `reason`. A
+  `context_*` reason means the account's membership data cannot be trusted
+  (most often a revoked or missing membership on an account whose
+  `users.role` still admits it) — fix the data. A `denied_by_policy` reason
+  on a route today's gate allows means the policy and the gate genuinely
+  differ for that role, which is a decision to take before enforcement, not
+  a bug to patch.
+- **Failure is invisible.** Any error in the whole shadow operation — the
+  lazy import of the service and the policy module included, through an
+  unwritable audit row — is caught, the session is rolled back where one
+  was touched, and the failure is logged to the application log with the
+  account id and a traceback. The authoritative outcome, the status code
+  and every other row are unaffected, and the protected view still runs
+  when the authoritative decision allows it. The import is inside the
+  boundary deliberately (O3.6 review F1): neither
+  `app/services/authz_shadow.py` nor `app/utils/role_matrix.py` is loaded
+  when the application starts, the policy validates itself at import and
+  raises `PolicyDefinitionError`, and before the fix that escaped
+  `require_role` and turned every role-gated route — workforce and
+  `customer_required` alike — into a 500. Failure is never silent: there is
+  no path that swallows an exception without logging it. There is
+  deliberately **no** audit row for a shadow failure, which means an empty
+  disagreement log cannot by itself distinguish "the policy agrees
+  everywhere" from "the evaluator has been failing" — check the application
+  log for `Authorization shadow mode failed` and
+  `Authorization shadow evaluation failed` before reading the log as
+  agreement.
+- **Cost.** The account is already loaded by `get_current_user()`; the only
+  added work is the resolver's two column-only `SELECT`s per shadowed
+  request. No new table, index, cache, queue or external call.
+
+**Before enforcement may be switched on** (AUTH-008), all of these must
+hold: the disagreement log is reviewed and every unexpected entry resolved
+or accepted by the product owner; AUTH-006 lands so an Owner and a Manager
+can actually be resolved from the database (the resolver still refuses a
+stored `owner` and `manager` today, so those roles only ever appear here as
+fail-closed denials); AUTH-007 decides how the grant maps are populated;
+AUTH-010 defines what a `WorkforceContextError` returns to a user; and the
+O3.1 route baseline is updated route by route with each intended change
+listed. Until then `ORGANIZATION_ROLE_GRANTS` and `BRANCH_ROLE_GRANTS` stay
+empty and `permissions_for()` is unchanged.
+
 **Menu management role matrix (M03)**, all enforced by the same
 `require_role`, no separate mechanism:
 
