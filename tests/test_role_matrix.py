@@ -639,11 +639,18 @@ def _production_python_files():
             yield from sorted(path.rglob("*.py"))
 
 
-def test_no_production_module_imports_or_names_the_policy():
+# O3.6 (AUTH-011) gave the policy exactly one production reader: the shadow
+# evaluator, which compares its answers with the authoritative decision and
+# discards them. Listing it here keeps the check's point -- nothing *else*
+# may start reading the policy without this test saying so.
+_ALLOWED_POLICY_READERS = {"app/services/authz_shadow.py"}
+
+
+def test_only_the_shadow_evaluator_imports_or_names_the_policy():
     own = REPO_ROOT / "app" / "utils" / "role_matrix.py"
     offenders = []
     for path in _production_python_files():
-        if path == own:
+        if path == own or path.relative_to(REPO_ROOT).as_posix() in _ALLOWED_POLICY_READERS:
             continue
         source = path.read_text(encoding="utf-8")
         if "role_matrix" in source:
@@ -704,14 +711,19 @@ print(json.dumps({"loaded_by_app": loaded_by_app, "unchanged": before == after,
 
 
 def test_importing_the_policy_changes_nothing_in_a_fresh_interpreter():
-    """A fresh interpreter, so no earlier test import can mask an effect:
-    building the whole application does not load the policy, and loading it
-    afterwards changes no grant map, scope or ``permissions_for`` answer."""
+    """A fresh interpreter, so no earlier test import can mask an effect.
+
+    Since O3.6 building the application *does* load the policy
+    (``loaded_by_app``): ``app/services/authz_shadow.py`` reads it to shadow
+    every workforce authorization decision. What still holds -- and is the
+    real guarantee that enforcement is off -- is ``unchanged``: loading it
+    alters no grant map, no scope and no ``permissions_for`` answer, so a
+    shadow answer cannot become a runtime grant."""
     result = subprocess.run([sys.executable, "-c", _SUBPROCESS_PROBE, str(REPO_ROOT)],
                             capture_output=True, text=True, timeout=120, cwd=str(REPO_ROOT))
     assert result.returncode == 0, result.stderr[-2000:]
     report = json.loads(result.stdout.strip().splitlines()[-1])
-    assert report == {"loaded_by_app": False, "unchanged": True, "contexts": 3 * 3 * 3 * 2 * 2}
+    assert report == {"loaded_by_app": True, "unchanged": True, "contexts": 5 * 3 * 3 * 2 * 2}
 
 
 def test_runtime_role_grant_maps_are_still_empty():
@@ -721,13 +733,19 @@ def test_runtime_role_grant_maps_are_still_empty():
     assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
 
 
-# Every runtime context shape: global role (3) x organization role (None,
+# Every runtime context shape: global role (5) x organization role (None,
 # owner, admin) x branch role (None, manager, staff) x active (2) x
-# staff_approved (2) = 108 cases, each checked against its exact expected
-# permission set. The same 108 combinations as the fresh-interpreter probe
+# staff_approved (2) = 180 cases, each checked against its exact expected
+# permission set. The same 180 combinations as the fresh-interpreter probe
 # above, which proves they are *unchanged* by importing the policy; this test
 # proves each one is *correct*.
-_EXPECTED_GLOBAL_GRANTS = {Role.ADMIN: COMPAT_ADMIN_24, Role.STAFF: STAFF_10, Role.CUSTOMER: set()}
+#
+# DC1 S1 added the ``owner`` and ``manager`` global roles (D-AUTH-01). They are
+# storable account types with no compatibility grant -- their permissions come
+# from membership policy, which is still inert (AUTH-007, stage S3) -- so a
+# context carrying one holds nothing here, active or not.
+_EXPECTED_GLOBAL_GRANTS = {Role.ADMIN: COMPAT_ADMIN_24, Role.STAFF: STAFF_10, Role.CUSTOMER: set(),
+                           Role.OWNER: set(), Role.MANAGER: set()}
 
 
 def _expected_permissions(role: Role, active: bool, approved: bool) -> set[str]:
@@ -770,9 +788,9 @@ _CONTEXT_CASES = [
 ]
 
 
-def test_the_context_matrix_has_108_distinct_cases():
-    assert len(_CONTEXT_CASES) == 3 * 3 * 3 * 2 * 2 == 108
-    assert len({case.id for case in _CONTEXT_CASES}) == 108
+def test_the_context_matrix_has_180_distinct_cases():
+    assert len(_CONTEXT_CASES) == 5 * 3 * 3 * 2 * 2 == 180
+    assert len({case.id for case in _CONTEXT_CASES}) == 180
 
 
 @pytest.mark.parametrize("role, org_role, branch_role, active, approved", _CONTEXT_CASES)

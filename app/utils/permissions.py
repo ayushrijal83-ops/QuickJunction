@@ -200,6 +200,10 @@ COMPATIBILITY_GRANTS: Mapping[Role, frozenset[Permission]] = MappingProxyType({
     Role.ADMIN: _ADMIN_GRANTS,
     Role.STAFF: _STAFF_GRANTS,
     Role.CUSTOMER: frozenset(),   # customers use ownership checks, never permissions
+    # DC1 S1: no compatibility grant for the new global roles. Their permissions
+    # come from membership policy only (AUTH-007, S3); no account holds them yet.
+    Role.OWNER: frozenset(),
+    Role.MANAGER: frozenset(),
 })
 
 

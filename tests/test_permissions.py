@@ -44,6 +44,7 @@ from app.utils.permissions import (
     require_permission,
 )
 from tests.authz_baseline_world import CLASSES, build_world, sign_in
+from tests.conftest import make_user
 from tests.test_authz_baseline_routes import GATES, ROUTES
 
 P = Permission
@@ -449,8 +450,13 @@ def test_compatibility_grants_reproduce_the_service_role_checks(db, role):
     real: each call succeeds exactly when the actor's context holds the
     matching permission."""
     w = build_world()
-    actor = {Role.CUSTOMER: w.accounts["customer"], Role.STAFF: w.accounts["staff"],
-             Role.ADMIN: w.accounts["admin"]}[role]
+    # DC1 S1: ``owner`` and ``manager`` are storable global roles with no
+    # account in the baseline world and no compatibility grant, so every
+    # service below must refuse them -- this test's fail-closed half.
+    existing = {Role.CUSTOMER: w.accounts["customer"], Role.STAFF: w.accounts["staff"],
+                Role.ADMIN: w.accounts["admin"]}
+    actor = existing.get(role) or make_user(username=f"wf_{role.value}",
+                                            email=f"wf_{role.value}@example.com", role=role)
     context = auth_context_for_user(actor)
     membership = _db.session.query(OrganizationMembership).filter_by(user_id=w.target_staff.id).one()
     calls = [

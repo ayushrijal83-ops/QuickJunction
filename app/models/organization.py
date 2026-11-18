@@ -145,6 +145,8 @@ class OrganizationMembership(db.Model):
         sa.UniqueConstraint("id", "organization_id", name="uq_organization_memberships_id_org"),
         sa.CheckConstraint(_REVOKED_CONSISTENT, name="ck_organization_memberships_revoked_consistent"),
         *_role_checks("organization_role", OrganizationRole, "ck_organization_memberships_organization_role"),
+        # DC1 S1: at most one Owner membership per organization, whatever its status.
+        sa.Index("uq_organization_memberships_one_owner", "owner_organization_id", unique=True),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -160,6 +162,19 @@ class OrganizationMembership(db.Model):
     # 9a3e6c1d7b54 as a plain ADD COLUMN with the exact-value CHECK declared in
     # __table_args__ (dialect-specific text; see role_check_sql).
     organization_role: Mapped[OrganizationRole | None] = mapped_column(_role_type(OrganizationRole), nullable=True)
+    # DC1 S1 (D-AUTH-06): a VIRTUAL slot that is non-NULL only for an Owner
+    # membership, whatever its status. Its unique index (in __table_args__) is
+    # the physical one-Owner-per-organization guarantee. TRIM(LOWER(...)) folds
+    # case and ordinary-space (U+0020) variants onto 'owner' and nothing else:
+    # tabs, newlines, no-break spaces and internal spaces are NOT normalised, so
+    # the slot does not independently catch them -- the binary CHECK above is
+    # the canonical role-value enforcement (approved boundary, D-S1-OWNER-SLOT).
+    owner_organization_id: Mapped[int | None] = mapped_column(
+        sa.Integer,
+        sa.Computed("CASE WHEN TRIM(LOWER(organization_role)) = 'owner' THEN organization_id END",
+                    persisted=False),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(sa.DateTime, server_default=sa.func.now(), nullable=False)
     # NULL: created by the migration or a command-line path with no acting account.
     created_by_id: Mapped[int | None] = mapped_column(

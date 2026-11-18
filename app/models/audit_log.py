@@ -124,6 +124,14 @@ class AuditEvent(str, enum.Enum):
     BRANCH_ASSIGNMENT_CREATED = "branch_assignment_created"
     BRANCH_ASSIGNMENT_REVOKED = "branch_assignment_revoked"
     BRANCH_ASSIGNMENT_REINSTATED = "branch_assignment_reinstated"
+    # DC1 S1 (D-AUTH-05, D-AUTH-06): approved event types. No code path records
+    # them yet; the owner events are for the CLI stage (S11), the shadow event
+    # for the shadow stage (S6). Refusal events are deliberately NOT here
+    # (D-S10 is undecided).
+    OWNER_DESIGNATED = "owner_designated"
+    OWNER_TRANSFERRED = "owner_transferred"
+    OWNER_RECOVERED = "owner_recovered"
+    AUTHZ_SHADOW_DISAGREEMENT = "authz_shadow_disagreement"
 
 
 class AuditLog(db.Model):

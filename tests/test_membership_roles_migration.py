@@ -37,6 +37,10 @@ from tests.test_installation_migration import (
 from tests.test_organization_migration import _account, _seed_every_kind_of_account
 
 MIG = importlib.import_module("migrations.versions.9a3e6c1d7b54_add_membership_roles")
+# DC1 S1, the current head: one revision after this file's own O3.3. Tests that
+# run application ORM code need the database here, because the models carry
+# S1's organization_memberships.owner_organization_id.
+S1 = "6c2d9e4f7a13"
 O3 = "9a3e6c1d7b54"
 O2 = "4f1d8b2c6a90"
 O1 = "4c7e2a9f1b38"
@@ -329,11 +333,15 @@ def _assert_refused(capfd, *fragments, role_schema=None):
 
 
 def test_fresh_database_gets_the_columns_and_no_rows(scratch):
-    upgrade()
+    upgrade(revision=O3)
     assert _version() == O3
     assert _role_schema() == FULL_ROLE_SCHEMA
     assert _scalar("SELECT COUNT(*) FROM organization_memberships") == 0
     assert _scalar("SELECT COUNT(*) FROM branch_assignments") == 0
+    # check_consistency() reads organization_memberships through the ORM, so
+    # the database must be at head for the model and the schema to agree.
+    _release()
+    upgrade()
     assert org.check_consistency() == []
 
 
@@ -353,7 +361,7 @@ def test_existing_installation_backfill_changes_nothing_but_the_roles(scratch):
     expected = _expected_roles()
     assert len(expected) == 6 + len(EXTRA_ACCOUNTS)  # cashier + O2's five + the extras
 
-    upgrade()
+    upgrade(revision=O3)
 
     assert _version() == O3
     assert _role_schema() == FULL_ROLE_SCHEMA
@@ -396,6 +404,10 @@ def test_existing_installation_backfill_changes_nothing_but_the_roles(scratch):
                 for u in db.session.execute(sa.select(User)).scalars()}
     assert (eligible["mig_admin"], eligible["mig_pending"], eligible["mig_admin_off"], eligible["mig_invited"]) \
         == (True, False, False, False)
+    # Every assertion above is O3.3's own, checked at O3. Only this last one
+    # goes through the ORM, which needs the database at head (see S1).
+    _release()
+    upgrade()
     assert org.check_consistency() == []
 
 
@@ -656,7 +668,7 @@ def test_one_alter_table_per_table_each_way_and_nothing_else_changes(scratch):
     _small_o2()
     structure_o2 = _structure()
     with _statements("ALTER TABLE") as ups:
-        upgrade()
+        upgrade(revision=O3)
     mysql = db.engine.dialect.name == "mysql"
     assert len(ups) == 2
     assert ups[0].startswith("ALTER TABLE organization_memberships ADD COLUMN organization_role VARCHAR(16)")
@@ -685,7 +697,7 @@ def test_one_alter_table_per_table_each_way_and_nothing_else_changes(scratch):
 def test_downgrade_and_reupgrade_recompute_identical_roles(scratch):
     _small_o2()
     _revoke_membership("r_cook", by=_user_id("r_admin"))
-    upgrade()
+    upgrade()          # head: create_admin() below enrols through the ORM
     create_admin(RegistrationInput(username="later", email="later@example.com", password=PASSWORD,
                                    password_confirm=PASSWORD))   # enrolled at head, with its role
     _release()
@@ -701,7 +713,7 @@ def test_downgrade_and_reupgrade_recompute_identical_roles(scratch):
     assert _snapshot(others) == others_before
 
     upgrade()
-    assert _version() == O3
+    assert _version() == S1
     assert (_rows("SELECT * FROM organization_memberships ORDER BY id"),
             _rows("SELECT * FROM branch_assignments ORDER BY id")) == full_rows
     assert _roles_by_user()["later"] == ("admin", None)
@@ -713,7 +725,7 @@ def test_downgrade_and_reupgrade_recompute_identical_roles(scratch):
 ])
 def test_downgrade_refuses_a_role_it_could_not_recompute(scratch, capfd, table, column, value):
     _small_o2()
-    upgrade()
+    upgrade(revision=O3)
     _exec(f"UPDATE {table} SET {column} = :v WHERE id = (SELECT MIN(id) FROM (SELECT id FROM {table}) t)", v=value)
     assert "O3.3 downgrade refused, nothing dropped" in _migrate_error(capfd, downgrade, revision=O2)
     assert _version() == O3 and _role_schema() == FULL_ROLE_SCHEMA
@@ -722,7 +734,7 @@ def test_downgrade_refuses_a_role_it_could_not_recompute(scratch, capfd, table, 
 
 def test_interrupted_downgrade_can_be_run_again(scratch):
     _small_o2()
-    upgrade()
+    upgrade(revision=O3)
     lifecycle = _lifecycle()
     with db.engine.begin() as conn:      # as if the second ALTER of a downgrade had failed
         MIG.drop_role_column(conn, MIG.BRANCH_ROLE)
@@ -800,7 +812,7 @@ def test_partial_failure_leaves_a_recoverable_state(scratch, capfd, fail_at, sta
     assert _version() == O2 and _role_schema() == NO_ROLE_SCHEMA
     assert _structure() == structure_o2
     assert _lifecycle() == lifecycle and _snapshot(others) == others_before
-    upgrade()
+    upgrade(revision=O3)
     assert _version() == O3 and _roles_by_user() == _expected_roles()
     assert _lifecycle() == lifecycle
 
@@ -896,7 +908,7 @@ def test_mysql_leftover_check_name_elsewhere_is_refused(scratch, capfd):
 def test_mysql_downgrade_refuses_a_column_without_its_check(scratch, capfd):
     _mysql_only()
     _small_o2()
-    upgrade()
+    upgrade(revision=O3)
     _exec("ALTER TABLE branch_assignments DROP CHECK ck_branch_assignments_branch_role")
     assert "column branch_role present but CHECK ck_branch_assignments_branch_role absent" \
         in _migrate_error(capfd, downgrade, revision=O2)

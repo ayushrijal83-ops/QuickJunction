@@ -16,17 +16,32 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.extensions import db
-from app.models.enums import enum_column
 
 
 class Role(str, enum.Enum):
     ADMIN = "admin"
     STAFF = "staff"
     CUSTOMER = "customer"
+    # DC1 S1 (D-AUTH-01): the global account types for Owner and Manager. The
+    # schema accepts them from migration 6c2d9e4f7a13; no code path writes them
+    # yet, and the resolver still refuses them (AUTH-006, stage S2).
+    OWNER = "owner"
+    MANAGER = "manager"
 
 
 class User(db.Model):
     __tablename__ = "users"
+
+    __table_args__ = (
+        # Exact-value role CHECK. The text is the one migration 6c2d9e4f7a13
+        # writes. MySQL compares the value as bytes (a plain IN would follow the
+        # column's case- and accent-insensitive collation); see role_check_sql in
+        # app/models/organization.py.
+        sa.CheckConstraint("role IN ('admin', 'staff', 'customer', 'owner', 'manager')",
+                           name="ck_users_role").ddl_if(dialect="sqlite"),
+        sa.CheckConstraint("CAST(role AS BINARY) IN ('admin', 'staff', 'customer', 'owner', 'manager')",
+                           name="ck_users_role").ddl_if(dialect="mysql"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
@@ -40,7 +55,11 @@ class User(db.Model):
     password_hash: Mapped[str] = mapped_column(sa.String(255), nullable=False)
 
     role: Mapped[Role] = mapped_column(
-        enum_column(Role, 16, name="ck_users_role"),
+        # VARCHAR(16) with no generated constraint: the dialect-specific CHECK is
+        # declared in __table_args__ above (create_constraint=False avoids a
+        # second, plain-IN constraint with the same name on MySQL).
+        sa.Enum(Role, name="ck_users_role", native_enum=False, create_constraint=False, length=16,
+                validate_strings=True, values_callable=lambda cls: [member.value for member in cls]),
         nullable=False,
         server_default=Role.CUSTOMER.value,
     )

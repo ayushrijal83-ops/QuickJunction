@@ -477,6 +477,10 @@ def test_signed_in_login_post_does_not_switch_accounts(app, db):
         assert session["user_id"] == w.accounts["staff"].id
 
 
-def test_role_constants_are_the_three_global_roles():
-    """The whole matrix above rests on exactly these three values."""
-    assert [r.value for r in Role] == ["admin", "staff", "customer"]
+def test_role_constants_are_the_five_global_roles():
+    """The matrix above rests on the three roles an account can sign in with
+    today. DC1 S1 added ``owner`` and ``manager`` as storable account types
+    (D-AUTH-01); no account holds either and no route gate admits one, so the
+    pinned matrix is unchanged -- which the second assertion keeps true."""
+    assert [r.value for r in Role] == ["admin", "staff", "customer", "owner", "manager"]
+    assert {c[0] for c in CLASSES.values()} <= {None, Role.ADMIN, Role.STAFF, Role.CUSTOMER}
