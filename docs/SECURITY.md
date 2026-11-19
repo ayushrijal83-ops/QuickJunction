@@ -204,14 +204,63 @@ audit row when the two differ. Agreement is silent.
 
 **Before enforcement may be switched on** (AUTH-008), all of these must
 hold: the disagreement log is reviewed and every unexpected entry resolved
-or accepted by the product owner; AUTH-006 lands so an Owner and a Manager
-can actually be resolved from the database (the resolver still refuses a
-stored `owner` and `manager` today, so those roles only ever appear here as
-fail-closed denials); AUTH-007 decides how the grant maps are populated;
-AUTH-010 defines what a `WorkforceContextError` returns to a user; and the
-O3.1 route baseline is updated route by route with each intended change
-listed. Until then `ORGANIZATION_ROLE_GRANTS` and `BRANCH_ROLE_GRANTS` stay
-empty and `permissions_for()` is unchanged.
+or accepted by the product owner; ~~AUTH-006 lands so an Owner and a Manager
+can actually be resolved from the database~~ — **done, see §4.2**;
+AUTH-007 decides how the grant maps are populated; AUTH-010 defines what a
+`WorkforceContextError` returns to a user; and the O3.1 route baseline is
+updated route by route with each intended change listed. Until then
+`ORGANIZATION_ROLE_GRANTS` and `BRANCH_ROLE_GRANTS` stay empty and
+`permissions_for()` is unchanged.
+
+### 4.2 Owner and Manager recognition (AUTH-006, D-AUTH-01)
+
+**Recognition is not authorization.** The resolver
+(`app/services/auth_context.py`) now recognizes all four workforce global
+roles; nothing else changed, and no account gained a permission.
+
+The rule, read from database rows found by the account's id and from nothing
+else — no request parameter, body, header, cookie or session value:
+
+| `users.role` | organization role | branch role | scope |
+| --- | --- | --- | --- |
+| `owner` | `owner` | none | organization |
+| `admin` | `admin` | none | organization |
+| `manager` | none | `manager` | the one assigned branch |
+| `staff` | none | `staff` | the one assigned branch |
+
+The account must hold exactly one `active` membership in this installation's
+organization carrying that organization role, and exactly one `active`
+assignment under it to this installation's branch carrying that branch role.
+Anything else — missing, revoked, ambiguous, foreign-organization,
+wrong-branch or contradictory — **fails closed** with a
+`WorkforceContextError` naming its own code. `users.role` is never a
+fallback: a stored membership role that contradicts it is refused in *both*
+directions, so neither a legacy global role nor a tampered membership row
+confers authority the other does not agree to. A stored `owner`
+organization role under any other global role keeps its own
+`unexpected_owner` code, and at most one Owner membership per organization
+exists by the unique index migration `6c2d9e4f7a13` adds.
+
+**What an Owner or Manager can actually do today: nothing.** Every route gate
+(`require_role`) and every service role check lists only STAFF and ADMIN, and
+`COMPATIBILITY_GRANTS` is empty for both new roles, so both are refused
+everywhere — including `app/services/pricing.py`'s discount path, which
+refuses them outright rather than applying a cap. That is fail-closed and
+deliberate. Their restaurant workflows arrive with route enforcement
+(AUTH-008), the grant-map decision (AUTH-007), service-level authorization
+(AUTH-009), the `WorkforceContextError` response (AUTH-010) and the
+target/cap restrictions (AUTH-012, AUTH-013) — none of which is implemented.
+
+One consequence to expect: because the authoritative gate still reads
+`users.role`, a resolved Owner or Manager is **denied** a workforce route
+that the O3.5 policy would allow, so shadow mode records a disagreement on
+essentially every workforce route such an account touches. That is the
+D-AUTH-05 evidence enforcement is meant to be decided from, not a defect.
+
+There is still **no write path** that creates either role: Owner designation,
+transfer and recovery are CLI-only (AUTH-014/015, D-AUTH-06) and Manager
+appointment is AUTH-016 (D-AUTH-07). Today the roles are reachable only by
+inserting database rows directly, which is how they are tested.
 
 **Menu management role matrix (M03)**, all enforced by the same
 `require_role`, no separate mechanism:

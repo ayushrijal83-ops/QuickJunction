@@ -349,16 +349,52 @@ for runtime authorization today:** every route still gates on
   immutability, not a security boundary (D-AUTH-08).
 
 #### AUTH-006 — Global-role representation of Owner and Branch Manager
-- **Status:** `APPROVED, NOT STARTED` (D-AUTH-01 approved by the product owner 2026-11-17; not implemented)
+- **Status:** `IMPLEMENTED, NOT COMMITTED` — resolver recognition complete; awaiting product-owner review. SQLite only; **MySQL not verified.**
 - **Behaviour:** an Owner and a Branch Manager can sign in and are recognized
   as such.
-- **Implementation:** none. `users.role` has only `admin`, `staff`,
-  `customer` (`app/models/user.py`).
-- **Acceptance:** to be defined by D-AUTH-01.
+- **Implementation:** `users.role` accepts all five values (`owner`, `admin`,
+  `manager`, `staff`, `customer`) since S1 (`app/models/user.py`, migration
+  `6c2d9e4f7a13`). The resolver now recognizes all four workforce roles:
+  `app/services/auth_context.py` — `WORKFORCE_ROLES` and the two
+  `_EXPECTED_*_ROLE` maps (OWNER → organization role `owner`, no branch role;
+  MANAGER → no organization role, branch role `manager`); the
+  `unexpected_owner` refusal is narrowed to a stored `owner` role under a
+  **non-Owner** global role. The same rule's write side moved with it:
+  `app/services/organization.py` — `MEMBER_ROLES`, `organization_role_for`,
+  `branch_role_for`, `_role_issues`. **No migration was needed** — the
+  membership and assignment role CHECKs have accepted `owner` and `manager`
+  since O3.3 (`9a3e6c1d7b54`).
+- **Verification:** `tests/test_auth_context.py` — the 17-case acceptance
+  matrix (108 collected in the file; 108 passed). Cases 1–16 are determined by
+  D-AUTH-01/D-AUTH-07/D-AUTH-10; **case 17 (target scope) is pinned as
+  current behaviour, not specified** — R1–R3 are AUTH-012 and D-AUTH-03's
+  technical design is explicitly not finalized, so no outcome was invented.
+  Regressions: `test_authz_shadow.py`, `test_membership_roles.py`,
+  `test_permissions.py`, `test_role_matrix.py`, the two membership/owner-slot
+  migration suites, `test_installation.py`, the O3.1 route and service
+  baselines, `test_m4_account_security.py`, `test_create_admin.py`.
+- **Acceptance (D-AUTH-01):** met — the resolver's expected-role rules
+  recognize Owner and Manager; the membership policy remains authoritative for
+  permissions; inconsistent and unknown workforce states fail closed (12
+  conflict combinations pinned in case 15).
 - **Depends on:** D-AUTH-01. **Milestone:** DC1 (decision gate G1).
-- **Open / constraints:** whatever is chosen must keep a Manager from
-  inheriting ADMIN compatibility grants (e.g. `refunds.create`) — see
-  D-AUTH-02.
+- **Open / constraints:** **recognition is not authorization.** An Owner or
+  Manager account resolves correctly and can still use no restaurant
+  workflow: `permissions_for()` still unions the global-role compatibility
+  grants and `COMPATIBILITY_GRANTS` is empty for both new roles (AUTH-007);
+  no route authorizes through the resolved context (AUTH-008); no service
+  re-checks it (AUTH-009); the R5 cap still reads `users.role`
+  (`app/services/pricing.py`, AUTH-013). Every route gate
+  (`require_role`) and every service check lists only STAFF and ADMIN, so
+  both new roles are refused everywhere — fail-closed, and the reason the
+  shadow evaluator records a disagreement on every workforce route such an
+  account touches (expected D-AUTH-05 evidence, not a defect). There is still
+  no write path that creates an Owner or Manager: designation and transfer are
+  CLI-only (AUTH-014/015, D-AUTH-06) and Manager appointment is AUTH-016
+  (D-AUTH-07); the roles are reachable today only by direct database rows.
+  D-AUTH-02's requirement that a Manager never inherit ADMIN compatibility
+  grants is pinned by case 16 (`refunds.create` denied, and not held at
+  runtime either).
 
 #### AUTH-007 — How membership-role grants combine with compatibility grants
 - **Status:** `APPROVED, NOT STARTED` (D-AUTH-02 approved by the product owner 2026-11-17; not implemented)

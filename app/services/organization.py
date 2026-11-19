@@ -7,12 +7,13 @@ not end anyone's session or change what they can do. Sign-in and
 permissions still depend only on ``users.role``, ``is_active`` and
 ``staff_approved``. O3 is where roles and permissions consult these rows.
 
-**Membership roles (O3.3).** Every row written here carries the role the
-account's global role implies (``organization_role_for`` /
-``branch_role_for``): an ADMIN membership is ``admin`` with NULL branch
-roles on its assignments; a STAFF membership has no organization role and
-its assignments are ``staff``. Reinstating keeps the stored role. Nothing
-here writes ``owner`` or ``manager``, and the stored roles grant nothing.
+**Membership roles (O3.3; Owner and Manager added by AUTH-006).** Every row
+written here carries the role the account's global role implies
+(``organization_role_for`` / ``branch_role_for``): an OWNER membership is
+``owner`` and an ADMIN membership ``admin``, both with NULL branch roles on
+their assignments; a MANAGER or STAFF membership has no organization role and
+its assignments are ``manager`` or ``staff``. Reinstating keeps the stored
+role. The stored roles grant nothing.
 
 Every change commits together with its audit rows (``membership_*`` /
 ``branch_assignment_*``), or not at all. Repeating a revoke or a reinstate
@@ -71,7 +72,11 @@ from app.services.errors import ValidationError
 from app.services.installation import get_installation
 from app.utils.clock import db_now
 
-MEMBER_ROLES = (Role.ADMIN, Role.STAFF)
+# The global roles that may hold an organization membership: the four
+# workforce roles (D-AUTH-01), extended from (ADMIN, STAFF) by AUTH-006.
+# Kept in the same order as app/services/auth_context.py WORKFORCE_ROLES,
+# which tests/test_auth_context.py pins the two together against.
+MEMBER_ROLES = (Role.OWNER, Role.ADMIN, Role.MANAGER, Role.STAFF)
 ACTIVE, REVOKED = LifecycleStatus.ACTIVE, LifecycleStatus.REVOKED
 
 
@@ -81,15 +86,29 @@ class OrganizationError(ValidationError):
 
 def organization_role_for(role: Role) -> OrganizationRole | None:
     """The organization role a membership of an account with global role
-    ``role`` carries (O3.3): ``admin`` for ADMIN, none for STAFF. The same
-    rule migration 9a3e6c1d7b54 backfilled with."""
+    ``role`` carries: ``owner`` for OWNER, ``admin`` for ADMIN, none for
+    MANAGER and STAFF, whose authority is held at a branch. The ADMIN/STAFF
+    half is the rule migration 9a3e6c1d7b54 backfilled with; OWNER and
+    MANAGER were added by AUTH-006 (D-AUTH-01).
+
+    This is the write side of ``app/services/auth_context.py``'s
+    ``_EXPECTED_ORGANIZATION_ROLE``, which is the read side. Both must say
+    the same thing or an enrolled account would not resolve -- so
+    ``tests/test_auth_context.py`` compares them directly."""
+    if role == Role.OWNER:
+        return OrganizationRole.OWNER
     return OrganizationRole.ADMIN if role == Role.ADMIN else None
 
 
 def branch_role_for(role: Role) -> BranchRole | None:
-    """The branch role an assignment of an account with global role
-    ``role`` carries (O3.3): ``staff`` for STAFF, none for ADMIN -- no
-    branch-manager role is inferred for administrators."""
+    """The branch role an assignment of an account with global role ``role``
+    carries: ``manager`` for MANAGER, ``staff`` for STAFF, none for OWNER and
+    ADMIN -- no branch role is inferred for organization-scoped authority.
+
+    The read side is ``app/services/auth_context.py``'s
+    ``_EXPECTED_BRANCH_ROLE``; see ``organization_role_for``."""
+    if role == Role.MANAGER:
+        return BranchRole.MANAGER
     return BranchRole.STAFF if role == Role.STAFF else None
 
 
@@ -167,7 +186,7 @@ def _new_membership(organization: Organization, user: User, actor: User | None,
                     entries: list[AuditLog]) -> OrganizationMembership:
     if user.role not in MEMBER_ROLES:
         raise OrganizationError({"user": [
-            f"{user.username} is a {user.role.value} account; only staff and administrator "
+            f"{user.username} is a {user.role.value} account; only workforce "
             "accounts can be organization members."]})
     existing = db.session.execute(sa.select(OrganizationMembership).filter_by(
         organization_id=organization.id, user_id=user.id)).scalar_one_or_none()
@@ -304,7 +323,7 @@ def reinstate_membership(membership: OrganizationMembership, *, actor: User | No
         return False
     user = db.session.get(User, membership.user_id)
     if user.role not in MEMBER_ROLES:
-        _refuse("user", "Only staff and administrator accounts can be organization members.")
+        _refuse("user", "Only workforce accounts can be organization members.")
     membership.status, membership.revoked_at, membership.revoked_by_id = ACTIVE, None, None
     _commit([_audit(AuditEvent.MEMBERSHIP_REINSTATED, actor, membership_id=membership.id,
                     target_user_id=membership.user_id)])
@@ -453,10 +472,12 @@ def check_consistency() -> list[ConsistencyIssue]:
 def _role_issues(user: User, membership: OrganizationMembership,
                  assignments: list[BranchAssignment]) -> list[ConsistencyIssue]:
     issues = []
-    if membership.organization_role == OrganizationRole.OWNER:
+    if membership.organization_role == OrganizationRole.OWNER and user.role != Role.OWNER:
+        # An owner account holding the owner role is the ordinary case since
+        # AUTH-006; it falls through to the equality check below and passes.
         issues.append(ConsistencyIssue("unexpected_owner",
                                        f"{user.username}'s membership {membership.id} holds the owner role, "
-                                       "which nothing can assign yet."))
+                                       "which only an owner account may hold."))
     elif membership.organization_role != organization_role_for(user.role):
         issues.append(ConsistencyIssue("role_mismatch",
                                        f"{user.username} ({user.role.value}): membership {membership.id} has "

@@ -244,8 +244,10 @@ def test_revoked_assignment_fails_closed(local, role):
     _refused(user, "revoked_assignment")
 
 
-@pytest.mark.parametrize("role", [Role.ADMIN, Role.STAFF])
+@pytest.mark.parametrize("role", [Role.ADMIN, Role.STAFF, Role.MANAGER])
 def test_a_stored_owner_role_is_rejected(local, role):
+    """Still refused, and still under its own code, for every global role but
+    OWNER (AUTH-006 case 15). An owner account holding it is case 1."""
     user = _enrolled(local, "member1", role)
     _set("UPDATE organization_memberships SET organization_role = 'owner' WHERE user_id = :u", u=user.id)
     _refused(user, "unexpected_owner")
@@ -581,4 +583,362 @@ def test_grants_and_role_grant_maps_are_unchanged():
     assert all(grants == frozenset() for grants in ORGANIZATION_ROLE_GRANTS.values())
     assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
     assert COMPATIBILITY_GRANTS[Role.CUSTOMER] == frozenset()
-    assert ac.WORKFORCE_ROLES == (Role.ADMIN, Role.STAFF)
+    # AUTH-006 added OWNER and MANAGER. Recognition only: the grant maps above
+    # are still empty, so neither role gained a permission by being resolvable.
+    assert ac.WORKFORCE_ROLES == (Role.OWNER, Role.ADMIN, Role.MANAGER, Role.STAFF)
+    assert COMPATIBILITY_GRANTS[Role.OWNER] == frozenset()
+    assert COMPATIBILITY_GRANTS[Role.MANAGER] == frozenset()
+
+
+# --- AUTH-006: the 17-case Owner/Manager acceptance matrix ----------------------------------------
+#
+# D-AUTH-01 approved the four workforce global roles and required the
+# resolver's expected-role rules to recognize Owner and Manager; D-AUTH-07
+# requires a Manager's authority to be held at an explicitly assigned branch.
+# Recognition only: no role gains a permission here (see
+# test_grants_and_role_grant_maps_are_unchanged), no route or service reads
+# this context, and enforcement stays off.
+#
+# Cases 1-16 are determined by those decisions. Case 17 (target scope) is
+# NOT: R1-R3 are AUTH-012 and D-AUTH-03's technical design is explicitly not
+# finalized, so case 17 pins today's behaviour and invents nothing.
+
+
+def _enrolled_workforce(local, name, role):
+    """An Owner/Admin/Manager/Staff account enrolled through the ordinary
+    account-creation helper -- the same path create-admin and invite-staff
+    use. That it works for all four at all is half of AUTH-006: the write
+    rule and the read rule have to agree."""
+    return _enrolled(local, name, role)
+
+
+# --- cases 1, 2, 4, 5: the four workforce roles resolve ---------------------------------------
+
+
+@pytest.mark.parametrize("role, organization_role, branch_role", [
+    (Role.OWNER, OrganizationRole.OWNER, None),      # case 1: organization-scoped
+    (Role.ADMIN, OrganizationRole.ADMIN, None),      # case 4: regression
+    (Role.MANAGER, None, BranchRole.MANAGER),        # case 2: branch-scoped
+    (Role.STAFF, None, BranchRole.STAFF),            # case 5: regression
+])
+def test_case_1_2_4_5_each_workforce_role_resolves_to_its_own_membership_role(
+        local, role, organization_role, branch_role):
+    user = _enrolled_workforce(local, "member1", role)
+
+    context = resolve_auth_context(user)
+
+    assert context.global_role is role
+    assert context.organization_role is organization_role
+    assert context.branch_role is branch_role
+    assert context.organization_id == local.organization_id
+    assert context.branch_id == local.branch_id
+    assert context.is_eligible is True
+    # Exactly one role, never both: an organization role and a branch role on
+    # one context would make the policy lookup ambiguous.
+    assert (organization_role is None) != (branch_role is None)
+
+
+def test_case_1_owner_authority_is_organization_scoped(local):
+    """An Owner carries the organization role and no branch role, so the
+    policy answers from ORGANIZATION_ROLE_POLICY and a branch-scoped
+    permission is not gated on a branch assignment (D-AUTH-01)."""
+    owner = _enrolled_workforce(local, "theowner", Role.OWNER)
+
+    context = resolve_auth_context(owner)
+
+    assert context.organization_role is OrganizationRole.OWNER
+    assert context.branch_role is None
+    assert context.organization_id == local.organization_id
+
+
+def test_case_2_manager_authority_is_held_at_the_assigned_branch(local):
+    """A Manager carries no organization role; the authority is the branch
+    assignment, and the resolved branch is the one the assignment names
+    (D-AUTH-07)."""
+    manager = _enrolled_workforce(local, "themanager", Role.MANAGER)
+    assignment = _assignment(manager)
+
+    context = resolve_auth_context(manager)
+
+    assert context.organization_role is None
+    assert context.branch_role is BranchRole.MANAGER
+    assert context.branch_id == assignment.branch_id == local.branch_id
+
+
+# --- case 3: a Manager assigned somewhere else ------------------------------------------------
+
+
+def test_case_3_a_manager_assigned_to_another_branch_fails_closed(local):
+    """The branch restriction, as a rule: an assignment that names a branch
+    other than this installation's is refused, never silently narrowed to the
+    local branch (D-AUTH-07).
+
+    One branch per installation is an O1 invariant the resolver itself
+    enforces (``invalid_identity`` for a second branch), so the *request*
+    shape "Manager assigned to X reaching branch Y" cannot be built from real
+    rows. What is testable, and what actually protects the restriction, is
+    that an assignment pointing anywhere but the local branch fails closed --
+    which is why the composite foreign key has to be stepped around to create
+    it at all.
+
+    The other branch is an id that does not exist rather than a real second
+    row: a second ``branches`` row would make the installation identity
+    itself invalid, and that check runs first, so the branch rule under test
+    would never be reached."""
+    manager = _enrolled_workforce(local, "themanager", Role.MANAGER)
+    membership_id = _membership(manager).id   # load before the helper: its body must not touch the session
+    with _foreign_keys_off() as connection:
+        connection.execute(sa.text("UPDATE branch_assignments SET branch_id = 999 WHERE membership_id = :m"),
+                           {"m": membership_id})
+
+    _refused(manager, "wrong_branch")
+
+
+# --- case 6: customers are never workforce ----------------------------------------------------
+
+
+def test_case_6_a_customer_is_excluded_without_a_workforce_lookup(local):
+    customer = _account("buyer", Role.CUSTOMER)
+    _db.session.commit()
+
+    with _statements() as seen:
+        context = resolve_auth_context(customer)
+
+    assert context == auth_context_for_user(customer)
+    assert context.organization_role is None and context.branch_role is None
+    assert context.organization_id is None and context.branch_id is None
+    assert permissions_for(context) == frozenset()
+    assert not [s for s in seen if "organization_memberships" in s or "installation" in s]
+    assert Role.CUSTOMER not in ac.WORKFORCE_ROLES
+    assert Role.CUSTOMER not in org.MEMBER_ROLES
+
+
+# --- cases 7, 8, 10, 11: missing and revoked context, for the new roles ------------------------
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_7_a_missing_membership_fails_closed(local, role):
+    user = _enrolled_workforce(local, "member1", role)
+    membership_id = _membership(user).id
+    _set("DELETE FROM branch_assignments WHERE membership_id = :m", m=membership_id)
+    _set("DELETE FROM organization_memberships WHERE id = :m", m=membership_id)
+    _refused(user, "missing_membership")
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_8_a_revoked_membership_fails_closed(local, role):
+    user = _enrolled_workforce(local, "member1", role)
+    org.revoke_membership(_membership(user))
+    _refused(user, "revoked_membership")
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_10_a_revoked_assignment_fails_closed(local, role):
+    user = _enrolled_workforce(local, "member1", role)
+    org.revoke_assignment(_assignment(user))
+    _refused(user, "revoked_assignment")
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_11_a_membership_with_no_assignment_fails_closed(local, role):
+    user = _enrolled_workforce(local, "member1", role)
+    _set("DELETE FROM branch_assignments WHERE membership_id = :m", m=_membership(user).id)
+    _refused(user, "missing_assignment")
+
+
+# --- case 9: an ineligible Owner or Manager ---------------------------------------------------
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_9_an_inactive_owner_or_manager_is_ineligible_and_not_resolved(local, role):
+    """An inactive account keeps the global-only context and is never looked
+    up -- not a WorkforceContextError, because there is nothing untrusted
+    about it. It holds no permission either way (D-AUTH-10)."""
+    user = _enrolled_workforce(local, "member1", role)
+    _set("UPDATE users SET is_active = 0 WHERE id = :u", u=user.id)
+    _db.session.expire_all()
+
+    with _statements() as seen:
+        context = resolve_auth_context(user)
+
+    assert context.is_eligible is False
+    assert context.organization_role is None and context.branch_role is None
+    assert permissions_for(context) == frozenset()
+    assert not [s for s in seen if "organization_memberships" in s]
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_9_staff_approved_does_not_gate_an_owner_or_manager(local, role):
+    """``staff_approved`` applies to STAFF only (D-AUTH-10): an active Owner
+    or Manager is eligible whatever it says, exactly as an ADMIN is."""
+    user = _enrolled_workforce(local, "member1", role)
+    _set("UPDATE users SET staff_approved = 0 WHERE id = :u", u=user.id)
+    _db.session.expire_all()
+
+    context = resolve_auth_context(user)
+
+    assert context.is_eligible is True
+    assert context.organization_role is not None or context.branch_role is not None
+
+
+# --- cases 12, 13, 14: ambiguous and foreign context ------------------------------------------
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_12_two_memberships_are_ambiguous(local, role):
+    """Through the pure rule: a second membership for one account is what the
+    unique constraint prevents, so it is built from synthetic rows."""
+    base = AuthContext(user_id=7, global_role=role, is_active=True, staff_approved=True)
+    rows = [_row(membership_id=10), _row(membership_id=11)]
+    with pytest.raises(WorkforceContextError) as exc:
+        workforce_context(base, 3, 2, rows)
+    assert exc.value.code == "ambiguous_membership"
+
+
+@pytest.mark.parametrize("role, organization_role, branch_role", [
+    (Role.OWNER, "owner", None),
+    (Role.MANAGER, None, "manager"),
+])
+def test_case_13_two_assignments_are_ambiguous(local, role, organization_role, branch_role):
+    base = AuthContext(user_id=7, global_role=role, is_active=True, staff_approved=True)
+    rows = [_row(assignment_id=20, organization_role=organization_role, branch_role=branch_role),
+            _row(assignment_id=21, organization_role=organization_role, branch_role=branch_role)]
+    with pytest.raises(WorkforceContextError) as exc:
+        workforce_context(base, 3, 2, rows)
+    assert exc.value.code == "ambiguous_assignment"
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER])
+def test_case_14_a_membership_in_another_organization_fails_closed(local, role):
+    """As for case 3, the foreign organization is an id that does not exist: a
+    real second ``organizations`` row would fail the identity check first."""
+    user = _enrolled_workforce(local, "member1", role)
+    user_id = user.id                         # load before the helper: its body must not touch the session
+    with _foreign_keys_off() as connection:
+        connection.execute(sa.text("UPDATE organization_memberships SET organization_id = 999 WHERE user_id = :u"),
+                           {"u": user_id})
+
+    _refused(user, "wrong_organization")
+
+
+# --- case 15: the legacy global role conflicting with the membership role ---------------------
+
+
+@pytest.mark.parametrize("role, organization_role, branch_role, code", [
+    # A stored owner role under any other global role keeps its own code.
+    (Role.ADMIN, "owner", None, "unexpected_owner"),
+    (Role.STAFF, "owner", "staff", "unexpected_owner"),
+    (Role.MANAGER, "owner", "manager", "unexpected_owner"),
+    # An Owner must not be resolvable through the Admin organization role...
+    (Role.OWNER, "admin", None, "role_mismatch"),
+    (Role.OWNER, None, None, "role_mismatch"),
+    # ...nor through a branch role, which is not organization-scoped authority.
+    (Role.OWNER, "owner", "manager", "role_mismatch"),
+    (Role.OWNER, "owner", "staff", "role_mismatch"),
+    # A Manager must not be resolvable through an organization role...
+    (Role.MANAGER, "admin", "manager", "role_mismatch"),
+    # ...nor with the Staff branch role, nor with none at all.
+    (Role.MANAGER, None, "staff", "role_mismatch"),
+    (Role.MANAGER, None, None, "role_mismatch"),
+    # ...and an Admin or Staff account must not pick up the Manager role.
+    (Role.ADMIN, "admin", "manager", "role_mismatch"),
+    (Role.STAFF, None, "manager", "role_mismatch"),
+])
+def test_case_15_a_stored_role_that_contradicts_the_global_role_fails_closed(
+        local, role, organization_role, branch_role, code):
+    """``users.role`` is never the authority and never a fallback: a stored
+    membership role that does not match it is refused, in both directions, so
+    neither a legacy global role nor a tampered membership row can confer
+    authority the other does not agree to (D-AUTH-01, D-AUTH-02)."""
+    user = _enrolled_workforce(local, "member1", role)
+    _set("UPDATE organization_memberships SET organization_role = :r WHERE user_id = :u",
+         r=organization_role, u=user.id)
+    _set("UPDATE branch_assignments SET branch_role = :r WHERE membership_id = :m",
+         r=branch_role, m=_membership(user).id)
+
+    _refused(user, code)
+
+
+def test_case_15_the_read_rule_and_the_write_rule_agree(local):
+    """The expected-role rule exists twice -- the resolver reads it, the
+    enrollment helper writes it. If they ever disagreed, an account enrolled
+    by the application would immediately fail its own resolution."""
+    for role in ac.WORKFORCE_ROLES:
+        expected_organization = ac._EXPECTED_ORGANIZATION_ROLE[role]
+        expected_branch = ac._EXPECTED_BRANCH_ROLE[role]
+        written_organization = org.organization_role_for(role)
+        written_branch = org.branch_role_for(role)
+        assert expected_organization == (
+            None if written_organization is None else written_organization.value), role
+        assert expected_branch == (None if written_branch is None else written_branch.value), role
+    assert tuple(ac.WORKFORCE_ROLES) == tuple(org.MEMBER_ROLES)
+
+
+# --- case 16: recognition is not a grant ------------------------------------------------------
+
+
+def test_case_16_resolution_grants_the_new_roles_nothing(local):
+    """AUTH-006 is recognition. The runtime answer for a resolved Owner or
+    Manager context is still the global-role compatibility grant, and the
+    membership-role maps are still empty, so replacing the one with the other
+    (AUTH-007) has not happened and no membership role has become a
+    permission."""
+    for name, role in (("theowner", Role.OWNER), ("themanager", Role.MANAGER)):
+        user = _enrolled_workforce(local, name, role)
+        context = resolve_auth_context(user)
+        assert context.organization_role is not None or context.branch_role is not None
+        # Resolved, and still holding nothing: COMPATIBILITY_GRANTS is empty
+        # for both new roles and the role-grant maps are empty for everyone.
+        assert permissions_for(context) == frozenset()
+    assert all(grants == frozenset() for grants in ORGANIZATION_ROLE_GRANTS.values())
+    assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
+
+
+def test_case_16_a_manager_never_reaches_an_admin_only_permission(local):
+    """D-AUTH-02's concrete case. A Manager's global role is ``manager``,
+    which holds no compatibility grant, and the branch policy denies
+    ``refunds.create`` -- so neither a union nor a fallback can produce it."""
+    from app.services.authz_shadow import decide
+    from app.utils.permissions import Permission
+    from app.utils.role_matrix import BRANCH_ROLE_POLICY
+
+    manager = _enrolled_workforce(local, "themanager", Role.MANAGER)
+    context = resolve_auth_context(manager)
+
+    assert Permission.REFUNDS_CREATE in BRANCH_ROLE_POLICY[BranchRole.MANAGER].denied
+    assert decide(context, Permission.REFUNDS_CREATE).allowed is False
+    assert Permission.REFUNDS_CREATE not in permissions_for(context)
+    # ...and the permissions a Manager *is* meant to hold are still not held
+    # at runtime either, because nothing is enforced yet.
+    assert decide(context, Permission.ORDERS_VIEW).allowed is True
+    assert Permission.ORDERS_VIEW not in permissions_for(context)
+
+
+# --- case 17: target scope -- pinned, not decided ---------------------------------------------
+
+
+@pytest.mark.parametrize("role", [Role.OWNER, Role.MANAGER, Role.ADMIN])
+def test_case_17_a_target_outside_the_context_is_recorded_and_not_evaluated(local, role):
+    """Case 17 is PINNED, not specified. R1-R3 target-aware restrictions are
+    AUTH-012, and D-AUTH-03 records its technical design as not finalized, so
+    there is no approved answer to assert. Today's behaviour, which this
+    locks in: the target id is carried on the decision for the investigation
+    that work will need, and it does not change the answer -- whoever the
+    target is, whatever organization or branch it belongs to.
+
+    Change this test when AUTH-012 defines the rule; do not read it as
+    evidence that target scope is checked."""
+    from app.services.authz_shadow import decide
+    from app.utils.permissions import Permission
+
+    actor = _enrolled_workforce(local, "member1", role)
+    outsider = _account("outsider", Role.CUSTOMER)
+    _db.session.commit()
+    context = resolve_auth_context(actor)
+
+    baseline = decide(context, Permission.ACCOUNTS_MANAGE)
+    for target_id in (actor.id, outsider.id, 10 ** 7):
+        decision = decide(context, Permission.ACCOUNTS_MANAGE, target_user_id=target_id)
+        assert decision.target_user_id == target_id      # recorded
+        assert decision.allowed is baseline.allowed      # and not evaluated
+        assert decision.reason == baseline.reason

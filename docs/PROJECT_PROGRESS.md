@@ -5742,7 +5742,145 @@ stands as recorded at implementation time and is not re-asserted here.
 
 Review and approval. Then the remaining O3.6 requirements, in their
 recorded dependency order -- AUTH-006 first, since nothing else can resolve
-an Owner or a Manager without it. Enforcement (AUTH-008) comes only after
-the disagreement log has been reviewed.
+an Owner or a Manager without it (**implemented below**). Enforcement
+(AUTH-008) comes only after the disagreement log has been reviewed.
+
+---
+
+# AUTH-006 -- Owner and Branch Manager context resolution (D-AUTH-01)
+
+**Implemented, not approved and not committed.** Enforcement is **not**
+enabled. This milestone makes the resolver *recognize* an Owner and a Branch
+Manager; it grants them nothing.
+
+## What this adds
+
+`app/services/auth_context.py` resolved only ADMIN and STAFF; a stored
+`owner` organization role was refused outright (`unexpected_owner`) and a
+stored `manager` branch role as `role_mismatch`. It now resolves all four
+workforce global roles, from database rows found by the account's id alone:
+
+| `users.role` | organization role | branch role | scope             |
+| ------------ | ----------------- | ----------- | ----------------- |
+| `owner`      | `owner`           | none        | organization      |
+| `admin`      | `admin`           | none        | organization      |
+| `manager`    | none              | `manager`   | the assigned branch |
+| `staff`      | none              | `staff`     | the assigned branch |
+
+Owner and Admin authority is organization-scoped and carries no branch role;
+Manager and Staff authority is held at the one branch the assignment names.
+The surrounding rules are unchanged and still do the work: exactly one
+`active` membership in the local organization, exactly one `active`
+assignment to the local branch, and a fail-closed `WorkforceContextError`
+for every other state. `users.role` is never a fallback -- a stored
+membership role that contradicts it is refused in **both** directions.
+
+`unexpected_owner` is **kept as its own code**, narrowed to a stored `owner`
+role under a non-Owner global role (approved: it is the one state worth
+naming on its own in an investigation).
+
+**The same rule's write side moved with it**, because it exists twice:
+`app/services/organization.py`'s `MEMBER_ROLES`, `organization_role_for`,
+`branch_role_for` and `_role_issues`. Left behind, `enroll_new_account` would
+have written rows the resolver immediately rejects, and
+`check_membership_consistency` would have reported every legitimate Owner as
+`unexpected_owner` and every Manager as `role_mismatch`. A test now compares
+the read rule and the write rule directly, so neither can drift alone.
+
+**No migration.** The membership and assignment role CHECKs have accepted
+`owner` and `manager` since O3.3 (`9a3e6c1d7b54`), and S1
+(`6c2d9e4f7a13`) already added both to the `users.role` CHECK and the
+one-Owner-per-organization unique index. No payment-ledger dependency exists
+and none was touched.
+
+## Recognition is not authorization
+
+**An Owner or Manager account resolves correctly and can use no restaurant
+workflow.** Nothing downstream changed: `permissions_for()` still unions the
+global-role compatibility grants and `COMPATIBILITY_GRANTS` is empty for both
+new roles (AUTH-007); no route authorizes through the resolved context
+(AUTH-008); no service re-checks it (AUTH-009); `WorkforceContextError` still
+has no HTTP response of its own (AUTH-010); the R5 discount cap still reads
+`users.role` (AUTH-013). Every route gate and every service role check lists
+only STAFF and ADMIN, so both new roles are refused everywhere --
+`app/services/pricing.py`'s discount path refuses them outright rather than
+applying a cap. Fail-closed, and deliberate.
+
+One consequence to expect: because the authoritative gate still reads
+`users.role`, a resolved Owner or Manager is *denied* a workforce route the
+O3.5 policy would allow, so shadow mode records a disagreement on essentially
+every workforce route such an account touches. That is the D-AUTH-05 evidence
+enforcement is to be decided from, not a defect.
+
+There is still **no write path** that creates either role: Owner designation,
+transfer and recovery are CLI-only (AUTH-014/015, D-AUTH-06), Manager
+appointment is AUTH-016 (D-AUTH-07). The roles are reachable today only by
+inserting rows directly, which is how the tests build them.
+
+## Not in this work
+
+AUTH-007, AUTH-008, AUTH-009, AUTH-010, AUTH-012 and AUTH-013 are untouched,
+as approved. All 11 `test_gap_*` service-authorization findings in
+`tests/test_authz_baseline_services.py` remain **open**: D-AUTH-11 assigns
+them to AUTH-009, which is blocked by AUTH-007. Shadow mode stays
+observational and the set of enforced routes is unchanged (there is none).
+
+## Verification
+
+`tests/test_auth_context.py` carries the approved 17-case acceptance matrix
+(108 collected in the file, 108 passed). Cases 1-16 are determined by
+D-AUTH-01, D-AUTH-07 and D-AUTH-10: the four roles resolving to their own
+membership role; Owner organization-scoped; Manager held at its assigned
+branch; an assignment to any other branch `wrong_branch`; customers excluded
+without a workforce query; missing / revoked / ambiguous / foreign-organization
+/ unassigned context failing closed for both new roles; an inactive Owner or
+Manager ineligible rather than an error, and `staff_approved` not gating
+either; 12 legacy-global-role-versus-membership-role conflicts failing closed;
+and recognition granting nothing, with `refunds.create` denied to a Manager.
+
+**Case 17 (target scope) is pinned as current behaviour, not specified.**
+R1-R3 are AUTH-012 and D-AUTH-03 records its technical design as not
+finalized, so no outcome was invented: the test asserts that the target id is
+*recorded* on the decision and does not change the answer, whoever the target
+is. It must be rewritten when AUTH-012 defines the rule.
+
+Two scenarios are **not constructible** and are documented as such in the
+tests rather than faked: a Manager assigned to branch X reaching branch Y
+(one branch per installation is an O1 invariant the resolver enforces first,
+so the rule is tested through an assignment naming a non-local branch), and
+a genuine second organization or branch row (the identity check refuses it
+before the rule under test is reached, so a non-existent id is used with
+foreign-key checks off, the pattern the O3.4 tests already use).
+
+Deliberately changed pinned tests, each listed: `tests/test_auth_context.py`
+`WORKFORCE_ROLES` (now the four workforce roles, with both new roles asserted
+to hold no compatibility grant) and `test_a_stored_owner_role_is_rejected`
+(extended to MANAGER; still `unexpected_owner` for every non-Owner global
+role). No test was weakened or removed. `tests/test_role_matrix.py`,
+`tests/test_membership_roles.py` and `tests/test_authz_shadow.py` needed no
+change: every `unexpected_owner` case they pin uses an ADMIN or STAFF global
+role, which is still refused.
+
+**SQLite only. MySQL is not verified and is not claimed.**
+
+## Files changed
+
+`app/services/auth_context.py` (`WORKFORCE_ROLES`, the two `_EXPECTED_*_ROLE`
+maps, the narrowed `unexpected_owner` guard, docstring),
+`app/services/organization.py` (`MEMBER_ROLES`, `organization_role_for`,
+`branch_role_for`, `_role_issues`, two refusal messages),
+`app/services/authz_shadow.py` (docstring only -- `decide()` already answered
+both roles from the policy), `tests/test_auth_context.py` (the 17-case
+matrix and the two re-pointed assertions), `docs/SECURITY.md` (new section
+4.2), `docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md` (AUTH-006 status
+and evidence), `docs/PROJECT_PROGRESS.md`. No route, view, model, migration,
+payment-ledger or enforcement code changed.
+
+## Next
+
+Review and approval. Then the remaining O3.6 requirements in dependency
+order: AUTH-007 (how the grant maps are populated -- the gate for AUTH-009's
+11 service findings), then AUTH-010, then AUTH-008 enforcement, which comes
+only after the disagreement log has been reviewed.
 
 ---

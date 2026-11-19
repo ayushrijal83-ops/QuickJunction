@@ -14,23 +14,51 @@ revokes nothing: ``COMPATIBILITY_GRANTS``, ``permissions_for()``,
 service, and ``auth_context_for_user()`` / ``current_auth_context()``
 (still membership-blind, as tests/test_permissions.py pins) are unchanged.
 
-Policy (approved for O3.4):
+Policy (approved for O3.4; the four workforce roles since AUTH-006):
 
 - **Customers and ineligible accounts** (inactive accounts; STAFF awaiting
   approval) get the existing global-only context from
   ``auth_context_for_user()``, which holds no permission, and no workforce
   lookup is made.
-- **Eligible workforce accounts** -- an active ADMIN (whatever
-  ``staff_approved`` says) or an active, approved STAFF -- are resolved in
-  full, and every state that cannot be trusted **fails closed** with
-  ``WorkforceContextError`` rather than a context: a context for an eligible
-  account would still carry its global-role compatibility grants, which
-  would be a silent fallback. The account must hold exactly one membership,
-  in the local organization, ``active``, with the organization role its
-  global role implies (``admin`` for ADMIN, none for STAFF; ``owner`` is
-  refused -- no owner can exist yet); and that membership exactly one
-  assignment, to the local branch of the same organization, ``active``, with
-  the implied branch role (``staff`` for STAFF, none for ADMIN).
+- **Eligible workforce accounts** -- an active OWNER, ADMIN or MANAGER
+  (whatever ``staff_approved`` says) or an active, approved STAFF -- are
+  resolved in full, and every state that cannot be trusted **fails closed**
+  with ``WorkforceContextError`` rather than a context: a context for an
+  eligible account would still carry its global-role compatibility grants,
+  which would be a silent fallback. The account must hold exactly one
+  membership, in the local organization, ``active``, with the organization
+  role its global role implies; and that membership exactly one assignment,
+  to the local branch of the same organization, ``active``, with the implied
+  branch role:
+
+  ===========  =================  ============
+  global role  organization role  branch role
+  ===========  =================  ============
+  OWNER        ``owner``          none
+  ADMIN        ``admin``          none
+  MANAGER      none               ``manager``
+  STAFF        none               ``staff``
+  ===========  =================  ============
+
+  Owner and Admin authority is organization-scoped and carries no branch
+  role; Manager and Staff authority is held at the one branch the assignment
+  names, and an assignment to any other branch is ``wrong_branch``
+  (D-AUTH-01, D-AUTH-07). A stored ``owner`` organization role under any
+  other global role is still refused outright (``unexpected_owner``): only an
+  owner account may hold it, and at most one per organization exists by the
+  unique index migration ``6c2d9e4f7a13`` adds.
+
+**AUTH-006 recognizes Owner and Manager; it does not grant them anything.**
+The membership policy stays authoritative for permissions and stays inert:
+``ORGANIZATION_ROLE_GRANTS`` / ``BRANCH_ROLE_GRANTS`` are still empty,
+``permissions_for()`` still unions the global-role compatibility grants
+(AUTH-007), no route authorizes through this context (AUTH-008) and no
+service re-checks it (AUTH-009). An Owner or Manager account therefore
+resolves correctly here and is still refused by every route gate and service
+check, which list only STAFF and ADMIN -- fail-closed, and the reason the
+shadow evaluator records a disagreement for every workforce route such an
+account touches (D-AUTH-05). Their restaurant workflows arrive with
+AUTH-008/009/012/013, not here.
 
 **Trust boundary.** The organization, branch and roles come only from
 database rows found by the account's id. Nothing is read from request
@@ -65,13 +93,28 @@ from app.models.user import Role, User
 from app.utils.authorization import get_current_user
 from app.utils.permissions import AuthContext, auth_context_for_user
 
-WORKFORCE_ROLES = (Role.ADMIN, Role.STAFF)
+# The four global roles that hold workforce authority (D-AUTH-01). CUSTOMER is
+# not one: customers authorize by ownership and are never resolved here.
+WORKFORCE_ROLES = (Role.OWNER, Role.ADMIN, Role.MANAGER, Role.STAFF)
 ACTIVE = "active"
 
-# The organization and branch role each global role must hold (O3.3's fixed
-# rule; app/services/organization.py organization_role_for / branch_role_for).
-_EXPECTED_ORGANIZATION_ROLE = {Role.ADMIN: OrganizationRole.ADMIN.value, Role.STAFF: None}
-_EXPECTED_BRANCH_ROLE = {Role.ADMIN: None, Role.STAFF: BranchRole.STAFF.value}
+# The organization and branch role each global role must hold -- O3.3's fixed
+# rule, extended to Owner and Manager by AUTH-006. The same rule, in the same
+# direction, as app/services/organization.py's organization_role_for /
+# branch_role_for; the two are pinned against each other by
+# tests/test_auth_context.py so neither can drift alone.
+_EXPECTED_ORGANIZATION_ROLE = {
+    Role.OWNER: OrganizationRole.OWNER.value,
+    Role.ADMIN: OrganizationRole.ADMIN.value,
+    Role.MANAGER: None,
+    Role.STAFF: None,
+}
+_EXPECTED_BRANCH_ROLE = {
+    Role.OWNER: None,
+    Role.ADMIN: None,
+    Role.MANAGER: BranchRole.MANAGER.value,
+    Role.STAFF: BranchRole.STAFF.value,
+}
 
 # Q1: the installation identity's structure -- the O1/O2 rule: exactly one
 # installation row (id 1), one organization and one branch, correctly linked.
@@ -110,8 +153,9 @@ class WorkforceContextError(RuntimeError):
 
 
 def requires_workforce_resolution(context: AuthContext) -> bool:
-    """Only eligible ADMIN and STAFF accounts are resolved; customers and
-    ineligible accounts keep the global-only context."""
+    """Only eligible workforce accounts -- OWNER, ADMIN, MANAGER, STAFF --
+    are resolved; customers and ineligible accounts keep the global-only
+    context."""
     return context.global_role in WORKFORCE_ROLES and context.is_eligible
 
 
@@ -188,10 +232,15 @@ def workforce_context(base: AuthContext, organization_id: int, branch_id: int, m
             "revoked_membership", f"{user}'s membership {membership.membership_id} is "
                                   f"{membership.membership_status}, not active.")
     organization_role = membership.organization_role
-    if organization_role == OrganizationRole.OWNER.value:
+    if organization_role == OrganizationRole.OWNER.value and base.global_role is not Role.OWNER:
+        # Kept as its own code rather than folded into role_mismatch: a stored
+        # owner role on an account that is not an owner is the one state worth
+        # naming on its own in an investigation. An owner account holding it is
+        # the ordinary case since AUTH-006 and falls through to the equality
+        # check below, which it passes.
         raise WorkforceContextError(
             "unexpected_owner", f"{user}'s membership {membership.membership_id} holds the owner role, which "
-                                "nothing can assign yet.")
+                                "only an owner account may hold.")
     if organization_role != _EXPECTED_ORGANIZATION_ROLE[base.global_role]:
         raise WorkforceContextError(
             "role_mismatch", f"{user}'s membership {membership.membership_id} has organization role "

@@ -41,12 +41,16 @@ What this module deliberately does **not** do:
   and the resolved role's discount cap are *recorded* on the decision so the
   disagreement log already carries what that work will need; neither changes
   the shadow answer.
-- **It does not resolve an Owner or a Manager from the database.** The O3.4
-  resolver still refuses a stored ``owner`` (``unexpected_owner``) and
-  ``manager`` (``role_mismatch``); extending it is AUTH-006. Until then those
-  roles reach this module only as fail-closed denials in a request, while
-  ``decide()`` answers them correctly for a context handed to it directly --
-  which is how the policy side of both roles is tested.
+- **It does not enforce for an Owner or a Manager either.** Since AUTH-006
+  the resolver *does* recognize both from the database, so a request from one
+  reaches ``decide()`` with a real ``owner`` or ``manager`` membership role
+  and is answered from that role's policy. Nothing else changed: the
+  authoritative gate is still ``require_role`` on ``users.role``, which lists
+  only STAFF and ADMIN, so an Owner or Manager is **refused** the route while
+  the policy would allow it -- a genuine disagreement, recorded on every
+  workforce route such an account touches. That is the evidence D-AUTH-05
+  asks for before enforcement, not a defect; granting those roles anything is
+  AUTH-007/AUTH-008.
 
 Audit content. The row names the permission, the route, both answers, the
 reason code, and the organization, branch, membership-role and target
