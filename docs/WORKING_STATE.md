@@ -13,12 +13,10 @@ HQ, and grows the AI assistant.
 
 | Repo | Branch | Pushed? |
 |---|---|---|
-| QuickJunction | `main` | Up to `f5c1d7e` (pushed). **Not pushed:** `3585789`, `ffb5cbd`, `35ad590`, plus the commit adding this file |
+| QuickJunction | `main` | Yes, everything up to `75eb2b3` (pushed 2026-12-08). CI run 48098058627 was started for it |
 | TavoraHQ | `main` | No remote yet: `8f1d6c2`, `b2bd02a` |
 
-CI on `f5c1d7e` (run 48085205551): SQLite, Redis and pip-audit green; **MySQL
-red**, from 5 tests in `tests/test_mysql_upgrade_safety.py`. They are fixed in
-`ffb5cbd` but not pushed, so `main` stays red until it is.
+CI on `f5c1d7e` failed on MySQL (5 upgrade-safety tests). The fix, `ffb5cbd`, is pushed: **check that run 48098058627 is green**, especially `test-mysql`, which runs the new migration `d5f1a8c3e297` for the first time.
 
 ## Done in the 2026-12-08 session
 
@@ -51,11 +49,10 @@ end-to-end run (branch → HQ → stubbed Google) passed.
 ## Next steps (in order)
 
 0. **Ask the user first:**
-   - Push the unpushed commits?
    - Start the installable-app plan below with step A (Windows service) and step B (first-run setup page)?
    - Is the restaurants' internet reliable? This decides whether to build step F, offline network access.
 
-1. **Ask the user** whether to push the unpushed QuickJunction commits, then watch CI, especially `test-mysql`, which has never run migration `d5f1a8c3e297`.
+1. **Check CI run 48098058627.** If `test-mysql` fails, fix it first.
 2. **Real Gemini call:** none has been made. Set `GEMINI_API_KEY` and `GEMINI_MODEL` in HQ's `.env`. The RMS default `gemini-2.0-flash` may be retired; choose a current model.
 3. **Deploy HQ:**
    - a server behind HTTPS (Cloudflare Tunnel to port 8000);
