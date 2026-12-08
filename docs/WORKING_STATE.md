@@ -50,6 +50,11 @@ end-to-end run (branch → HQ → stubbed Google) passed.
 
 ## Next steps (in order)
 
+0. **Ask the user first:**
+   - Push the unpushed commits?
+   - Start the installable-app plan below with step A (Windows service) and step B (first-run setup page)?
+   - Is the restaurants' internet reliable? This decides whether to build step F, offline network access.
+
 1. **Ask the user** whether to push the unpushed QuickJunction commits, then watch CI, especially `test-mysql`, which has never run migration `d5f1a8c3e297`.
 2. **Real Gemini call:** none has been made. Set `GEMINI_API_KEY` and `GEMINI_MODEL` in HQ's `.env`. The RMS default `gemini-2.0-flash` may be retired; choose a current model.
 3. **Deploy HQ:**
@@ -59,6 +64,22 @@ end-to-end run (branch → HQ → stubbed Google) passed.
 5. **Update the docs:**
    - record the Manager AI access and the saved-chat decision in `docs/DECISIONS_PENDING.md` (D-AI-01, D-AI-04);
    - update `docs/STATUS.md` with the HQ link.
+
+## Plan: a real installable application (proposed 2026-12-08, not started)
+
+**Goal:** the owner installs TAVORA once. It runs by itself, opens in a
+browser for every role, and is managed from HQ. Recommended order:
+**A → B → C → D**, then E, then G one feature at a time. Estimates are guesses.
+
+| Step | What | How | Effort |
+|---|---|---|---|
+| A | Windows service instead of a shortcut | Wrap `tavora_server.py` with WinSW; start on boot; restart on crash. The Desktop icon only opens Edge in app mode (`msedge --app=http://localhost:5000`). Drop the Startup-folder shortcut. | ~1 day |
+| B | First-run setup page in the browser | Asks for restaurant name, owner account, receipt paper width, HQ link (HQ_URL/HQ_TOKEN) and tunnel token. Reachable only from 127.0.0.1 and only while no Owner/Admin exists, which keeps today's rule that owner creation is never possible remotely. Replaces the console prompts in `setup.ps1`. | ~2 days |
+| C | One installer, `TAVORA-Setup.exe` | Inno Setup. Bundle a private copy of Python plus prebuilt packages (not PyInstaller: scikit-learn and antivirus trouble). Install MySQL silently with its own installer. Include an uninstaller. Python 3.10/3.11 only (numpy 1.24.3 pin). | ~3–4 days |
+| D | Phones and tablets as apps | Web-app manifest and icons, so "Add to Home screen" gives a full-screen TAVORA icon. | ~1 day |
+| E | Updates and backups through HQ | HQ publishes the latest version; the branch shows a banner; one click backs up, updates and migrates. A nightly scheduled backup reports "last backup OK" to HQ in the heartbeat. | ~3–4 days |
+| F | Optional: devices working with the internet down | Also serve HTTPS on the restaurant network with a local certificate authority installed once on each device. Only if the user says the internet is unreliable. | ~2 days |
+| G | Manage everything from HQ | Branches send data up; changes come down as requests the branch applies. HQ never controls a branch directly or writes money (`docs/HQ_HANDOFF.md`). Order: (1) sales summaries, per branch and combined; (2) push menu and prices; (3) create staff accounts from HQ; (4) turn branches on or off, which must never stop trading mid-service. Each needs a decision first: D-ORG-01/02/03 in `docs/DECISIONS_PENDING.md`. | ~2–5 days each |
 
 ## Open items and risks
 
