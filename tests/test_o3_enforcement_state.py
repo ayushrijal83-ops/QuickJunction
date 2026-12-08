@@ -69,7 +69,7 @@ def test_organization_grant_sizes(role, expected):
 
 
 @pytest.mark.parametrize("role, expected", [
-    (BranchRole.MANAGER, 14),
+    (BranchRole.MANAGER, 15),  # 14 + ai.use
     (BranchRole.STAFF, 10),
 ])
 def test_branch_grant_sizes(role, expected):

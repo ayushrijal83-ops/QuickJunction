@@ -63,17 +63,15 @@ P = Permission
 ORG_SCOPED = {
     "organization.view", "organization.owner.manage", "organization.admins.manage",
     "organization.members.manage", "menu.manage", "inventory.manage", "audit.view", "accounts.manage",
-    # DC8 / AI-004. Organization-scoped deliberately: that one existing rule
-    # ("a branch role never receives an organization-scoped permission") is
-    # what keeps Manager and Staff away from the provider, so the exclusion
-    # cannot drift out of step with a separate list.
-    "ai.use",
 }
 BRANCH_SCOPED = {
     "branch.members.manage", "branch.profile.manage", "tables.manage", "tables.operate", "orders.view",
     "orders.manage", "payments.record", "payments.view", "refunds.create", "discounts.apply",
     "settings.pricing.manage", "menu.view", "menu.availability", "inventory.view", "inventory.record",
     "inventory.adjust", "reservations.manage", "reports.view",
+    # DC8 / AI-004 made it organization-scoped (Owner and Admin only); it is
+    # branch-scoped since the assistant was opened to Branch Managers.
+    "ai.use",
 }
 #: Every permission in the catalog. Named for its size at the O3.5 review
 #: (26); DC8's AI-004 added ``ai.use``, so it is 27 now. The name is kept
@@ -85,12 +83,11 @@ STAFF_10 = {
     "tables.operate", "orders.view", "orders.manage", "payments.record", "discounts.apply",
     "reservations.manage", "menu.view", "menu.availability", "inventory.view", "inventory.record",
 }
-MANAGER_ADDITIONS = {"tables.manage", "payments.view", "reports.view", "inventory.adjust"}
+MANAGER_ADDITIONS = {"tables.manage", "payments.view", "reports.view", "inventory.adjust", "ai.use"}
 MANAGER_DENIED_12 = {
     "refunds.create", "organization.view", "organization.owner.manage", "organization.admins.manage",
     "organization.members.manage", "accounts.manage", "menu.manage", "inventory.manage", "audit.view",
     "branch.members.manage", "branch.profile.manage", "settings.pricing.manage",
-    "ai.use",                      # DC8 / AI-004: Owner and Admin only
 }
 # What a legacy global ADMIN could reach before memberships. ``ai.use`` is
 # not in it: cloud AI did not exist then, and AI-004 grants it to the
@@ -108,10 +105,11 @@ EXPECTED = {
 }
 # (allowed, denied) per role. Each pair moved by one when DC8's AI-004
 # added ``ai.use``: Owner 26/0 -> 27/0, Admin 25/1 -> 26/1,
-# Manager 14/12 -> 14/13, Staff 10/16 -> 10/17.
+# Manager 14/12 -> 14/13, Staff 10/16 -> 10/17. Manager 14/13 -> 15/12 when
+# Branch Managers were given the assistant.
 EXPECTED_COUNTS = {
     OrganizationRole.OWNER: (27, 0), OrganizationRole.ADMIN: (26, 1),
-    BranchRole.MANAGER: (14, 13), BranchRole.STAFF: (10, 17),
+    BranchRole.MANAGER: (15, 12), BranchRole.STAFF: (10, 17),
 }
 
 _OWNER, _ADMIN, _MANAGER = OrganizationRole.OWNER, OrganizationRole.ADMIN, BranchRole.MANAGER
@@ -653,8 +651,9 @@ def test_intentional_differences_from_compatibility():
     owner = ORGANIZATION_ROLE_POLICY[OrganizationRole.OWNER].allowed
 
     assert staff == compat_staff                                         # no difference
-    assert values(manager - compat_staff) == MANAGER_ADDITIONS           # +4 over STAFF
-    assert manager < compat_admin                                        # strictly less than ADMIN
+    assert values(manager - compat_staff) == MANAGER_ADDITIONS           # +5 over STAFF
+    # Strictly less than ADMIN, apart from ai.use, which no legacy global role had.
+    assert manager - {P.AI_USE} < compat_admin
     # +2 and +3. Both gained ``ai.use`` in DC8: cloud AI is new capability
     # that no legacy global role ever had, so it is an addition over the
     # compatibility baseline rather than a change to anything it covered.

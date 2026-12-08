@@ -81,8 +81,9 @@ def test_database_configuration_loads(app: Flask) -> None:
         # translations; M7.5.1 the payment ledger; O1 the local
         # organization/branch/installation identity; O2 organization
         # membership and branch assignment; DC8 the local AI usage record;
-        # DC10 the configurable reservation slots.
+        # DC10 the configurable reservation slots; the assistant its saved chats.
         assert set(db.metadata.tables) == {
+            "ai_chat_messages",
             "ai_usage_events",
             "reservation_settings",
             "account_tokens",

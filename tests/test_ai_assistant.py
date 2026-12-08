@@ -147,13 +147,11 @@ def test_an_admin_holds_the_ai_permission(w):
     assert holds(w.accounts["admin"], AI_PERMISSION) is True
 
 
-def test_a_manager_does_not(w, manager):
-    """The exclusion comes from the scope rule -- AI_USE is
-    organization-scoped and a branch role never receives one -- rather than
-    from a second list that could drift."""
+def test_a_manager_does_too(w, manager):
+    """Branch Managers were given the assistant; Branch Staff were not."""
     from app.services.access import holds
 
-    assert holds(manager, AI_PERMISSION) is False
+    assert holds(manager, AI_PERMISSION) is True
 
 
 @pytest.mark.parametrize("actor", ["staff", "customer"])
@@ -163,20 +161,19 @@ def test_staff_and_customers_do_not(w, actor):
     assert holds(w.accounts[actor], AI_PERMISSION) is False
 
 
-def test_the_service_refuses_an_unauthorized_actor_before_anything_else(w, ai_on, manager, transport):
+def test_the_service_refuses_an_unauthorized_actor_before_anything_else(w, ai_on, transport):
     """Authorization comes first: no provider call, and -- because nothing
     was spent -- no usage row either."""
     before = _db.session.query(AIUsageEvent).count()
     with pytest.raises(PermissionDenied):
-        answer("How did we do?", actor=manager)
+        answer("How did we do?", actor=w.accounts["staff"])
     assert "body" not in transport
     assert _db.session.query(AIUsageEvent).count() == before
 
 
-@pytest.mark.parametrize("actor", ["staff", "customer", "manager"])
-def test_the_page_is_gated(w, client, manager, actor):
-    person = manager if actor == "manager" else w.accounts[actor]
-    _as(client, person)
+@pytest.mark.parametrize("actor", ["staff", "customer"])
+def test_the_page_is_gated(w, client, actor):
+    _as(client, w.accounts[actor])
     assert client.get("/admin/assistant", headers=HTML).status_code == 403
     assert client.post("/admin/assistant", data={"question": "x"}, headers=HTML).status_code == 403
 
@@ -185,6 +182,8 @@ def test_the_nav_link_is_only_shown_to_those_who_hold_it(w, client, manager):
     _as(client, w.accounts["admin"])
     assert "/admin/assistant" in client.get("/admin/accounts", headers=HTML).get_data(as_text=True)
     _as(client, manager)
+    assert "/admin/assistant" in client.get("/staff/orders", headers=HTML).get_data(as_text=True)
+    _as(client, w.accounts["staff"])
     assert "/admin/assistant" not in client.get("/staff/orders", headers=HTML).get_data(as_text=True)
 
 
@@ -621,7 +620,7 @@ def test_an_answer_is_shown_and_escaped(w, ai_on, client, transport):
     transport["next"] = _reply(text="<script>alert(1)</script> Dal Bhat sold best.")
     _as(client, w.accounts["admin"])
     page = client.post("/admin/assistant", data={"question": "Which dish sold best?"},
-                       headers=HTML).get_data(as_text=True)
+                       headers=HTML, follow_redirects=True).get_data(as_text=True)
     assert "Dal Bhat sold best." in page
     assert "<script>alert(1)</script>" not in page              # the provider's text is untrusted
     assert "&lt;script&gt;" in page
@@ -646,7 +645,8 @@ def test_available_to_tracks_both_permission_and_configuration(w, app, manager):
     app.config.update(AI_ENABLED=True, GEMINI_API_KEY=KEY)
     try:
         assert available_to(w.accounts["admin"]) is True
-        assert available_to(manager) is False
+        assert available_to(manager) is True
+        assert available_to(w.accounts["staff"]) is False
         assert available_to(None) is False
     finally:
         app.config.update(AI_ENABLED=False, GEMINI_API_KEY=None)

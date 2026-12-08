@@ -166,7 +166,7 @@ PERMISSION_SCOPES: Mapping[Permission, PermissionScope] = MappingProxyType({
     Permission.REPORTS_VIEW: _BRANCH,
     Permission.AUDIT_VIEW: _ORG,
     Permission.ACCOUNTS_MANAGE: _ORG,
-    Permission.AI_USE: _ORG,
+    Permission.AI_USE: _BRANCH,  # branch-scoped since Managers hold it
 })
 
 
@@ -227,7 +227,8 @@ _ORGANIZATION_ADMIN_GRANTS = frozenset({
     Permission.AI_USE,
 })
 
-# Branch Manager: 14 -- the Branch Staff set plus four ("Manager 14/12").
+# Branch Manager: 15 -- the Branch Staff set plus five ("Manager 15/11"); AI_USE added
+# when the assistant was opened to Managers.
 # Branch-scoped only: no organization permission, and notably no
 # REFUNDS_CREATE (D-AUTH-02's named case) and no SETTINGS_PRICING_MANAGE,
 # which would otherwise raise the staff cap that limits the role.
@@ -237,7 +238,7 @@ _BRANCH_MANAGER_GRANTS = frozenset({
     Permission.MENU_VIEW, Permission.MENU_AVAILABILITY, Permission.INVENTORY_VIEW,
     Permission.INVENTORY_RECORD,
     Permission.TABLES_MANAGE, Permission.PAYMENTS_VIEW, Permission.REPORTS_VIEW,
-    Permission.INVENTORY_ADJUST,
+    Permission.INVENTORY_ADJUST, Permission.AI_USE,
 })
 
 # Branch Staff: 10 ("Staff 10/16"). The same ten permissions

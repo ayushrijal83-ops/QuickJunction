@@ -311,12 +311,15 @@ ROUTES = [
     # permission, and an authorized person reaching a page that tells them
     # the feature is off is correct behaviour, not a failure.
     Route("/admin/assistant", "GET", "admin", ok_text="Business assistant",
-          note="AI-004: the assistant page. Organization-scoped permission, so a Manager "
-               "or Staff member is refused by the scope rule"),
+          note="AI-004: the assistant page. Owner, Admin and Branch Manager; "
+               "Staff is refused"),
     Route("/admin/assistant", "POST", "admin", data=lambda w: {"question": "How did we do?"},
           ok_text="Business assistant",
           note="AI-004/AI-009: asking with cloud AI off is refused by the service and "
                "flashed, so the page still renders 200 for an authorized actor"),
+    Route("/admin/assistant/new", "POST", "admin", data=lambda w: {},
+          ok_status=302, ok_location="/admin/assistant",
+          note="New chat: deletes only the signed-in account's own conversation"),
 
     # --- DC7: the inventory and usage report -----------------------------------------------
     Route("/admin/reports/inventory", "GET", "admin", ok_text="Ingredient usage",
@@ -476,8 +479,8 @@ def test_route_inventory_is_complete(app):
     # organization overview; DC10 added the booking times, the two logo
     # routes and the public logo endpoint; deployment preparation added the
     # readiness probe; the completion campaign added the customer payment
-    # history (CUST-014).
-    assert len([r for r in rules if r.endpoint != "static"]) == 92
+    # history (CUST-014); the assistant's "New chat" added one more.
+    assert len([r for r in rules if r.endpoint != "static"]) == 93
     assert [r.rule for r in rules if r.endpoint == "static"] == ["/static/<path:filename>"]
 
 

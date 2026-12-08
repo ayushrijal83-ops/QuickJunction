@@ -550,6 +550,7 @@ ROUTE_PERMISSION = {
     "POST /admin/settings/reservations": P.SETTINGS_PRICING_MANAGE,
     "GET /admin/assistant": P.AI_USE,
     "POST /admin/assistant": P.AI_USE,
+    "POST /admin/assistant/new": P.AI_USE,
     "GET /admin/accounts/<int:user_id>": P.ACCOUNTS_MANAGE,
     "GET /admin/audit": P.AUDIT_VIEW,
     "GET /admin/accounts": P.ACCOUNTS_MANAGE,

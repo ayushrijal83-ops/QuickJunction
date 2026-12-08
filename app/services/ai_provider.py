@@ -77,9 +77,19 @@ class AIAnswer:
 
 def is_configured() -> bool:
     """True when this installation has both switched cloud AI on and been
-    given a key. Either missing means the feature is simply absent, which
-    is the default (AI-003)."""
-    return bool(enabled() and api_key())
+    given a way to reach the provider: its own key, or the HQ relay. Either
+    missing means the feature is simply absent, which is the default (AI-003)."""
+    return bool(enabled() and (api_key() or via_hq()))
+
+
+def via_hq() -> bool:
+    """HQ holds the Gemini key: no local key, but linked to HQ. HQ forwards
+    the request with its key and enforces this branch's monthly limit."""
+    try:
+        config = current_app.config
+    except RuntimeError:
+        return False
+    return bool(config.get("HQ_URL") and config.get("HQ_TOKEN") and not api_key())
 
 
 def enabled() -> bool:
@@ -164,8 +174,12 @@ def _usage(payload: dict) -> tuple[int | None, int | None, int | None]:
     return count("promptTokenCount"), count("candidatesTokenCount"), count("totalTokenCount")
 
 
-def ask(prompt: str, *, system_instruction: str) -> AIAnswer:
+def ask(prompt: str, *, system_instruction: str,
+        history: tuple[tuple[str, str], ...] = ()) -> AIAnswer:
     """Put one question to Gemini and return its answer.
+
+    ``history`` is the earlier conversation as (role, text) pairs, role
+    ``user`` or ``model``, oldest first.
 
     Raises ``AIUnavailable`` for every failure mode, including
     misconfiguration -- so a caller needs one ``except`` and a page can
@@ -174,7 +188,8 @@ def ask(prompt: str, *, system_instruction: str) -> AIAnswer:
     if not enabled():
         raise AIUnavailable("Cloud AI is switched off for this restaurant.", "disabled")
     key = api_key()
-    if not key:
+    relay = via_hq()
+    if not key and not relay:
         raise AIUnavailable("No AI provider key is configured.", "no_key")
 
     question = (prompt or "").strip()
@@ -189,7 +204,8 @@ def ask(prompt: str, *, system_instruction: str) -> AIAnswer:
         # field rather than prepended to the question, so a question cannot
         # displace them by being long.
         "systemInstruction": {"parts": [{"text": system_instruction}]},
-        "contents": [{"role": "user", "parts": [{"text": question}]}],
+        "contents": [{"role": role, "parts": [{"text": text}]} for role, text in history]
+                    + [{"role": "user", "parts": [{"text": question}]}],
         "generationConfig": {
             "maxOutputTokens": _max_output_tokens(),
             # Low, not zero: this is business analysis, where an invented
@@ -198,17 +214,21 @@ def ask(prompt: str, *, system_instruction: str) -> AIAnswer:
         },
     }).encode("utf-8")
 
+    if relay:
+        # HQ sends the same body on to Gemini with its own key and model, and
+        # returns Gemini's response unchanged, so parsing below is shared.
+        url = current_app.config["HQ_URL"].rstrip("/") + "/api/v1/ai/generate"
+        auth = {"Authorization": f"Bearer {current_app.config['HQ_TOKEN']}"}
+    else:
+        url = _ENDPOINT.format(model=model)
+        # In a header, never the query string: a URL is the part most
+        # likely to end up in a proxy log.
+        auth = {"x-goog-api-key": key}
     request = urllib.request.Request(
-        _ENDPOINT.format(model=model),
+        url,
         data=body,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            # In a header, never the query string: a URL is the part most
-            # likely to end up in a proxy log.
-            "x-goog-api-key": key,
-            "User-Agent": "TAVORA/1.0",
-        },
+        headers={"Content-Type": "application/json", "User-Agent": "TAVORA/1.0", **auth},
     )
 
     try:
@@ -217,7 +237,12 @@ def ask(prompt: str, *, system_instruction: str) -> AIAnswer:
     except urllib.error.HTTPError as exc:                      # the provider answered, with a refusal
         status = exc.code
         if status in (401, 403):
+            if relay:
+                raise AIUnavailable("HQ did not accept this branch's link (HQ_TOKEN).", "auth") from None
             raise AIUnavailable("The AI provider rejected this installation's key.", "auth") from None
+        if status == 402 and relay:
+            raise AIUnavailable("This branch's monthly AI allowance from HQ is used up. "
+                                "Ask HQ to raise it.", "over_allowance") from None
         if status == 429:
             raise AIUnavailable("The AI provider is rate-limiting this key. Try again shortly.",
                                 "rate_limited") from None
@@ -239,5 +264,7 @@ def ask(prompt: str, *, system_instruction: str) -> AIAnswer:
 
     text = _extract_text(payload)
     prompt_tokens, completion_tokens, total_tokens = _usage(payload)
+    # Through HQ the model is HQ's choice; Gemini names it in the response.
+    model = str(payload.get("modelVersion") or model)[:100]
     return AIAnswer(text=text, model=model, prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens, total_tokens=total_tokens)

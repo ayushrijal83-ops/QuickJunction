@@ -97,7 +97,7 @@ logger = logging.getLogger(__name__)
 
 P = Permission
 
-# The permission each workforce route would enforce -- the 73 (method, rule)
+# The permission each workforce route would enforce -- the 74 (method, rule)
 # pairs (the count read 54 until 2026-11-22; the map grew and the comment
 # did not, which is why tests/test_o3_enforcement_state.py now pins it)
 # pairs gated by require_role(STAFF, ADMIN) or require_role(ADMIN), keyed the
@@ -178,6 +178,7 @@ ROUTE_PERMISSIONS: Mapping[str, Permission] = MappingProxyType({
     "POST /admin/settings/reservations": P.SETTINGS_PRICING_MANAGE,
     "GET /admin/assistant": P.AI_USE,
     "POST /admin/assistant": P.AI_USE,
+    "POST /admin/assistant/new": P.AI_USE,
     "GET /admin/accounts/<int:user_id>": P.ACCOUNTS_MANAGE,
     "GET /admin/audit": P.AUDIT_VIEW,
     "GET /admin/accounts": P.ACCOUNTS_MANAGE,

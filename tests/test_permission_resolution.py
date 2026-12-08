@@ -170,7 +170,8 @@ def test_the_policy_counts_are_the_approved_ones():
     the two branch roles are denied: Owner 27/0, Admin 26/1,
     Manager 14/13, Staff 10/17."""
     counts = {role.value: (len(grants_for(role)), len(policy_for(role).denied)) for role in MEMBERSHIP_ROLES}
-    assert counts == {"owner": (27, 0), "admin": (26, 1), "manager": (14, 13), "staff": (10, 17)}
+    # Manager 15/12 since Branch Managers were given the assistant (ai.use).
+    assert counts == {"owner": (27, 0), "admin": (26, 1), "manager": (15, 12), "staff": (10, 17)}
 
 
 def test_the_managers_denied_set_names_the_decisions_case():
@@ -427,10 +428,10 @@ _ORGANIZATION_SCOPED = sorted((p for p in Permission if PERMISSION_SCOPES[p] is 
 
 
 def test_the_catalog_splits_8_organization_and_18_branch_permissions():
-    """8/18 at the O3.5 review; 9/18 since AI-004 added the
-    organization-scoped ``ai.use``. The branch side is unchanged, which is
-    the part that matters: no branch role gained anything."""
-    assert (len(_ORGANIZATION_SCOPED), len(_BRANCH_SCOPED)) == (9, 18)
+    """8/18 at the O3.5 review; 9/18 when AI-004 added an
+    organization-scoped ``ai.use``; 8/19 since ``ai.use`` became
+    branch-scoped so Branch Managers could hold it."""
+    assert (len(_ORGANIZATION_SCOPED), len(_BRANCH_SCOPED)) == (8, 19)
 
 
 @pytest.mark.parametrize("permission", _BRANCH_SCOPED, ids=[p.value for p in _BRANCH_SCOPED])
@@ -695,7 +696,7 @@ def test_the_new_roles_gained_their_whole_set_from_nothing():
     assert COMPATIBILITY_GRANTS[Role.OWNER] == frozenset()
     assert COMPATIBILITY_GRANTS[Role.MANAGER] == frozenset()
     assert len(permissions_for(resolved(OrganizationRole.OWNER, Role.OWNER))) == 27
-    assert len(permissions_for(resolved(BranchRole.MANAGER, Role.MANAGER))) == 14
+    assert len(permissions_for(resolved(BranchRole.MANAGER, Role.MANAGER))) == 15  # 14 + ai.use
 
 
 # ======================================================================================
@@ -777,7 +778,7 @@ def test_every_workforce_route_is_gated_by_exactly_its_mapped_permission(app):
     ``permission_required`` with the permission the O3.1 baseline mapped to
     that route -- not a role, not a different permission."""
     pairs = list(_workforce_views(app))
-    assert len(pairs) == 73
+    assert len(pairs) == 74  # + POST /admin/assistant/new
     for key, view, expected in pairs:
         assert getattr(view, "required_permission", None) is expected, key
 

@@ -8,6 +8,8 @@ class is referenced by another (e.g. ``MenuItem`` needs ``Ingredient`` and
 """
 
 from app.models.account_token import AccountToken, TokenPurpose
+from app.models.ai_chat import AIChatMessage
+from app.models.ai_chat import AIChatMessage
 from app.models.ai_usage import AIOutcome, AIProvider, AIRequestKind, AIUsageEvent
 from app.models.reservation_settings import ReservationSettings
 from app.models.audit_log import AuditEvent, AuditLog
@@ -30,6 +32,7 @@ from app.models.user import Role, User
 
 __all__ = [
     "ReservationSettings",
+    "AIChatMessage",
     "AIOutcome", "AIProvider", "AIRequestKind", "AIUsageEvent",
     "AuditEvent",
     "CancellationActor",

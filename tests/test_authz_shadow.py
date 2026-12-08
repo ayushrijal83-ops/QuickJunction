@@ -116,7 +116,7 @@ def test_the_shadow_route_map_matches_the_pinned_route_permissions():
     baseline, so this equality is what keeps the application's map from
     drifting away from the routes it claims to cover."""
     assert dict(ROUTE_PERMISSIONS) == ROUTE_PERMISSION
-    assert len(ROUTE_PERMISSIONS) == 73   # + DC1 role change, DC6 ledger, DC3 POS, DC5 admin, DC7 inventory, DC8 assistant, DC9 organization, DC10 booking times and logo
+    assert len(ROUTE_PERMISSIONS) == 74   # + assistant new chat, DC1 role change, DC6 ledger, DC3 POS, DC5 admin, DC7 inventory, DC8 assistant, DC9 organization, DC10 booking times and logo
 
 
 def test_every_mapped_route_is_actually_served(app):
@@ -153,7 +153,7 @@ def test_head_is_not_a_back_door_into_the_map():
 def test_get_and_post_lookups_are_unchanged():
     """The map itself did not move: every pinned pair still answers exactly
     as before, and nothing was duplicated into it."""
-    assert len(ROUTE_PERMISSIONS) == 73   # + DC1 role change, DC6 ledger, DC3 POS, DC5 admin, DC7 inventory, DC8 assistant, DC9 organization, DC10 booking times and logo
+    assert len(ROUTE_PERMISSIONS) == 74   # + assistant new chat, DC1 role change, DC6 ledger, DC3 POS, DC5 admin, DC7 inventory, DC8 assistant, DC9 organization, DC10 booking times and logo
     for key, permission in ROUTE_PERMISSIONS.items():
         assert permission_for(key) is permission, key
 

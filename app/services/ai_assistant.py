@@ -43,23 +43,58 @@ plan: never fabricate provider usage or cost data.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import sqlalchemy as sa
 from flask import current_app
 
 from app.extensions import db
+from app.models.ai_chat import MAX_MESSAGES, AIChatMessage
 from app.models.ai_usage import AIOutcome, AIProvider, AIRequestKind, AIUsageEvent
 from app.models.user import User
 from app.services.access import authorize_actor
-from app.services.ai_provider import AIAnswer, AIUnavailable, ask, is_configured, model_name
+from app.services.ai_provider import AIAnswer, AIUnavailable, ask, is_configured, model_name, via_hq
 from app.utils.permissions import Permission
 
 #: AI-004 is enforced through this one permission, which is
 #: organization-scoped -- so branch roles (Manager, Staff) are excluded by
 #: the existing scope rule rather than by a second list that could drift.
 AI_PERMISSION = Permission.AI_USE
+
+#: The periods a question can be about: key -> label.
+PERIODS = {
+    "today": "Today",
+    "7d": "Last 7 days",
+    "month": "This month",
+    "30d": "Last 30 days",
+    "90d": "Last 90 days",
+}
+DEFAULT_PERIOD = "month"
+
+#: How much earlier conversation rides along with a question.
+HISTORY_MESSAGES = 12
+HISTORY_CHARS = 12000
+
+SUGGESTED_QUESTIONS = (
+    "How did this period compare with the one before?",
+    "Which dishes should I promote, and which should I reconsider?",
+    "Is anything being wasted, and what should I order less of?",
+    "When are my busiest hours, and is the kitchen keeping up?",
+    "How are customers paying, and is any money still owed?",
+)
+
+
+def period_range(period: str, today: date) -> tuple[date, date]:
+    """Inclusive (start, end) for a ``PERIODS`` key."""
+    if period == "today":
+        return today, today
+    if period == "month":
+        return today.replace(day=1), today
+    days = {"7d": 7, "30d": 30, "90d": 90}.get(period)
+    if days is None:
+        raise ValueError(f"unknown period {period!r}")
+    return today - timedelta(days=days - 1), today
 
 
 @dataclass(frozen=True)
@@ -161,7 +196,7 @@ def _record(actor: User, outcome: AIOutcome, *, reason: str | None = None,
 
 _INSTRUCTION = """You are the business assistant for {name}, a single restaurant in Nepal.
 
-You help the owner and administrators understand their own trading figures. \
+You help the owner, administrators and managers understand their own trading figures. \
 Answer only questions about running this restaurant: sales, menu performance, \
 pricing, stock and wastage, staffing patterns, table turnover and service times.
 
@@ -175,6 +210,8 @@ individual customers or individual members of staff.
 - Decline anything unrelated to running this restaurant, briefly and politely.
 - Be concise and practical. Prefer a short answer with one clear recommendation \
 over a long one.
+- This is a conversation: earlier messages may be follow-ups. The figures below \
+are always the current ones.
 
 Today is {today}.
 
@@ -182,7 +219,7 @@ The restaurant's figures:
 {context}"""
 
 
-def build_context(today: date | None = None) -> str:
+def build_context(today: date | None = None, period: str = DEFAULT_PERIOD) -> str:
     """The aggregate figures sent with a question.
 
     **Aggregates only, and no personal data** -- see D-AI-01 in this
@@ -199,17 +236,25 @@ def build_context(today: date | None = None) -> str:
     )
 
     today = today or db_today()
-    month_start = today.replace(day=1)
+    start, end = period_range(period, today)
+    label = PERIODS[period]
 
-    totals = totals_for(month_start, today)
-    report = build_report(month_start, today, "This month")
-    operations = build_operations_report(month_start, today, "This month")
-    stock = build_inventory_report(month_start, today, "This month")
+    totals = totals_for(start, end)
+    report = build_report(start, end, label)
+    operations = build_operations_report(start, end, label)
+    stock = build_inventory_report(start, end, label)
+    # The same number of days immediately before, for "compared with" questions.
+    previous_end = start - timedelta(days=1)
+    previous_start = previous_end - (end - start)
+    previous = totals_for(previous_start, previous_end)
 
     lines = [
-        f"Period: {month_start.isoformat()} to {today.isoformat()} (this month to date).",
+        f"Period: {start.isoformat()} to {end.isoformat()} ({label.lower()}).",
         f"Completed orders: {totals.orders}. Net revenue: NPR {totals.net}. "
         f"Average order: NPR {totals.average}.",
+        f"Previous period of the same length ({previous_start.isoformat()} to "
+        f"{previous_end.isoformat()}): {previous.orders} completed orders, net NPR {previous.net}, "
+        f"average NPR {previous.average}.",
         f"Gross NPR {totals.gross}, discounts NPR {totals.discounts}, tax NPR {totals.tax}, "
         f"refunds NPR {totals.refunds}, collected NPR {totals.collected}.",
         f"Orders placed: {report.placed}. Cancelled: {report.cancelled}. "
@@ -219,7 +264,12 @@ def build_context(today: date | None = None) -> str:
         lines.append(f"Completed orders still owing money: {report.unpaid_completed}, "
                      f"totalling NPR {report.outstanding_completed}.")
 
-    dishes = top_items(month_start, today)
+    methods = payments_by_method(start, end)
+    if methods:
+        lines.append("Payments received by method (count, amount): "
+                     + ", ".join(f"{method}: {count}, NPR {amount}" for method, count, amount in methods))
+
+    dishes = top_items(start, end)
     if dishes:
         lines.append("Best-selling dishes (quantity sold, revenue):")
         for dish in dishes:
@@ -267,7 +317,24 @@ def build_context(today: date | None = None) -> str:
     return "\n".join(lines)
 
 
-def system_instruction(today: date | None = None) -> str:
+def payments_by_method(start: date, end: date) -> list[tuple[str, int, Decimal]]:
+    """Payment ledger entries in the range, grouped by method. Totals only."""
+    from app.models.payment_ledger import LedgerEntryType, PaymentLedgerEntry
+
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    rows = db.session.execute(
+        sa.select(PaymentLedgerEntry.method, sa.func.count(), sa.func.sum(PaymentLedgerEntry.amount))
+        .where(PaymentLedgerEntry.entry_type == LedgerEntryType.PAYMENT,
+               PaymentLedgerEntry.created_at >= lo, PaymentLedgerEntry.created_at < hi)
+        .group_by(PaymentLedgerEntry.method)
+        .order_by(PaymentLedgerEntry.method)
+    ).all()
+    return [(getattr(method, "value", method), int(count), Decimal(total or 0))
+            for method, count, total in rows]
+
+
+def system_instruction(today: date | None = None, period: str = DEFAULT_PERIOD) -> str:
     """AI-005: the restaurant-scoped instructions carried by every
     request."""
     from app.services.restaurant import get_restaurant
@@ -275,7 +342,8 @@ def system_instruction(today: date | None = None) -> str:
 
     today = today or db_today()
     name = getattr(get_restaurant(), "name", None) or "the restaurant"
-    return _INSTRUCTION.format(name=name, today=today.isoformat(), context=build_context(today))
+    return _INSTRUCTION.format(name=name, today=today.isoformat(),
+                               context=build_context(today, period))
 
 
 @dataclass(frozen=True)
@@ -284,7 +352,47 @@ class Insight:
     event: AIUsageEvent
 
 
-def answer(question: str, *, actor: User | None) -> Insight:
+def conversation(actor: User) -> list[AIChatMessage]:
+    """This account's thread, oldest first. Only ever its own."""
+    return list(db.session.scalars(
+        sa.select(AIChatMessage).where(AIChatMessage.user_id == actor.id).order_by(AIChatMessage.id)))
+
+
+def clear_conversation(actor: User) -> None:
+    db.session.execute(sa.delete(AIChatMessage).where(AIChatMessage.user_id == actor.id))
+    db.session.commit()
+
+
+def _history(actor: User) -> tuple[tuple[str, str], ...]:
+    """The most recent messages that fit the budget, oldest first."""
+    recent = list(db.session.scalars(
+        sa.select(AIChatMessage).where(AIChatMessage.user_id == actor.id)
+        .order_by(AIChatMessage.id.desc()).limit(HISTORY_MESSAGES)))
+    kept, used = [], 0
+    for message in recent:
+        used += len(message.content)
+        if used > HISTORY_CHARS:
+            break
+        kept.append((message.role, message.content))
+    # Gemini expects a conversation to start with the user.
+    while kept and kept[-1][0] != "user":
+        kept.pop()
+    return tuple(reversed(kept))
+
+
+def _save_exchange(actor: User, question: str, reply: str) -> None:
+    db.session.add_all([AIChatMessage(user_id=actor.id, role="user", content=question),
+                        AIChatMessage(user_id=actor.id, role="model", content=reply)])
+    db.session.flush()
+    keep = sa.select(AIChatMessage.id).where(AIChatMessage.user_id == actor.id) \
+        .order_by(AIChatMessage.id.desc()).limit(MAX_MESSAGES)
+    # Materialised first: MySQL refuses LIMIT inside an IN subquery.
+    keep_ids = list(db.session.scalars(keep))
+    db.session.execute(sa.delete(AIChatMessage).where(AIChatMessage.user_id == actor.id,
+                                                      AIChatMessage.id.not_in(keep_ids)))
+
+
+def answer(question: str, *, actor: User | None, period: str = DEFAULT_PERIOD) -> Insight:
     """Ask the assistant a question.
 
     Raises ``PermissionDenied`` when the actor may not use it, and
@@ -304,9 +412,13 @@ def answer(question: str, *, actor: User | None) -> Insight:
         _record(actor, AIOutcome.REFUSED, reason=reason)
         raise AIUnavailable("The AI assistant is not available on this installation.", reason)
 
-    # 3. The hard monthly allowance. Pause at 100%, per §2.4.
+    if period not in PERIODS:
+        raise AIUnavailable("Choose a period from the list.", "bad_period")
+
+    # 3. The hard monthly allowance. Pause at 100%, per §2.4. Through HQ the
+    #    allowance is HQ's, per branch, and HQ refuses with 402 when it is used up.
     standing = allowance()
-    if standing.exhausted:
+    if not via_hq() and standing.exhausted:
         _record(actor, AIOutcome.REFUSED, reason="over_allowance")
         raise AIUnavailable(
             f"This month's AI allowance is used up ({standing.used} of {standing.limit} "
@@ -314,7 +426,8 @@ def answer(question: str, *, actor: User | None) -> Insight:
 
     # 4. The call itself.
     try:
-        result = ask(question, system_instruction=system_instruction())
+        result = ask(question, system_instruction=system_instruction(period=period),
+                     history=_history(actor))
     except AIUnavailable as exc:
         _record(actor, AIOutcome.FAILED, reason=exc.kind)
         raise
@@ -324,6 +437,7 @@ def answer(question: str, *, actor: User | None) -> Insight:
     # facts would need its own CHECK-widening migration to say nothing new.
     # The question and the answer are recorded nowhere -- see the note on
     # the model about why.
+    _save_exchange(actor, question.strip(), result.text)  # committed by _record below
     return Insight(text=result.text, event=_record(actor, AIOutcome.SUCCEEDED, answer=result))
 
 

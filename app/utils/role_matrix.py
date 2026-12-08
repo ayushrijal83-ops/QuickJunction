@@ -266,7 +266,7 @@ _OWNER = RolePolicy(
         P.ORDERS_VIEW, P.ORDERS_MANAGE, P.PAYMENTS_RECORD, P.PAYMENTS_VIEW, P.REFUNDS_CREATE,
         P.DISCOUNTS_APPLY, P.SETTINGS_PRICING_MANAGE, P.MENU_VIEW, P.MENU_AVAILABILITY,
         P.INVENTORY_VIEW, P.INVENTORY_RECORD, P.INVENTORY_ADJUST, P.RESERVATIONS_MANAGE, P.REPORTS_VIEW,
-        P.AI_USE,                      # AI-004: Owner and Organization Admin only
+        P.AI_USE,                      # AI-004: Owner, Organization Admin and Branch Manager
     }),
     denied=frozenset(),
     discount_cap=DiscountCap.ADMIN_MAXIMUM,
@@ -282,7 +282,7 @@ _ADMIN = RolePolicy(
         P.ORDERS_VIEW, P.ORDERS_MANAGE, P.PAYMENTS_RECORD, P.PAYMENTS_VIEW, P.REFUNDS_CREATE,
         P.DISCOUNTS_APPLY, P.SETTINGS_PRICING_MANAGE, P.MENU_VIEW, P.MENU_AVAILABILITY,
         P.INVENTORY_VIEW, P.INVENTORY_RECORD, P.INVENTORY_ADJUST, P.RESERVATIONS_MANAGE, P.REPORTS_VIEW,
-        P.AI_USE,                      # AI-004: Owner and Organization Admin only
+        P.AI_USE,                      # AI-004: Owner, Organization Admin and Branch Manager
     }),
     denied=frozenset({
         P.ORGANIZATION_OWNER_MANAGE,   # Owner-only authority
@@ -299,13 +299,13 @@ _MANAGER = RolePolicy(
         P.RESERVATIONS_MANAGE, P.MENU_VIEW, P.MENU_AVAILABILITY, P.INVENTORY_VIEW, P.INVENTORY_RECORD,
         # manager additions
         P.TABLES_MANAGE, P.PAYMENTS_VIEW, P.REPORTS_VIEW, P.INVENTORY_ADJUST,
+        P.AI_USE,                        # the business assistant
     }),
     denied=frozenset({
         # organization scope: never held by a branch role
         P.ORGANIZATION_VIEW, P.ORGANIZATION_OWNER_MANAGE, P.ORGANIZATION_ADMINS_MANAGE,
         P.ORGANIZATION_MEMBERS_MANAGE,   # no inviting members
         P.ACCOUNTS_MANAGE, P.MENU_MANAGE, P.INVENTORY_MANAGE, P.AUDIT_VIEW,
-        P.AI_USE,                        # AI-004: Owner and Organization Admin only
         # branch scope, denied by decision
         P.REFUNDS_CREATE,                # no refunds
         P.BRANCH_MEMBERS_MANAGE,         # no assigning members
@@ -323,7 +323,7 @@ _STAFF = RolePolicy(
     denied=frozenset({
         P.ORGANIZATION_VIEW, P.ORGANIZATION_OWNER_MANAGE, P.ORGANIZATION_ADMINS_MANAGE,
         P.ORGANIZATION_MEMBERS_MANAGE, P.ACCOUNTS_MANAGE, P.MENU_MANAGE, P.INVENTORY_MANAGE, P.AUDIT_VIEW,
-        P.AI_USE,                        # AI-004: Owner and Organization Admin only
+        P.AI_USE,                        # AI-004: not Branch Staff
         P.BRANCH_MEMBERS_MANAGE, P.BRANCH_PROFILE_MANAGE, P.TABLES_MANAGE, P.PAYMENTS_VIEW,
         P.REFUNDS_CREATE, P.SETTINGS_PRICING_MANAGE, P.INVENTORY_ADJUST, P.REPORTS_VIEW,
     }),
