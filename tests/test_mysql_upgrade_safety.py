@@ -43,6 +43,17 @@ def _load():
 checker = _load()
 
 
+import os
+
+#: These tests store colliding names, which only a SQLite *source* database
+#: can hold: MySQL's case- and accent-insensitive collation refuses the
+#: second row (1062), which is exactly the failure the checker exists to
+#: predict. On the MySQL CI job there is nothing to detect, so they skip.
+sqlite_source_only = pytest.mark.skipif(
+    os.environ.get("TEST_DATABASE_URL", "").startswith("mysql"),
+    reason="needs a SQLite source database; MySQL cannot store colliding names")
+
+
 def _ingredient(name: str) -> Ingredient:
     """Build one with whatever columns the model currently declares, so
     this does not break every time inventory gains a field."""
@@ -89,6 +100,7 @@ def test_a_clean_database_reports_no_collision(app, db):
     assert checker.collisions(_db.engine, "ingredients", "name") == []
 
 
+@sqlite_source_only
 def test_a_case_variant_is_detected(app, db):
     _db.session.add_all([_ingredient("Rice"), _ingredient("rice")])
     _db.session.commit()
@@ -97,6 +109,7 @@ def test_a_case_variant_is_detected(app, db):
     assert found == [("rice", ["Rice", "rice"])]
 
 
+@sqlite_source_only
 def test_an_accent_variant_is_detected(app, db):
     """`utf8mb4_unicode_ci` is accent-insensitive as well as case-insensitive;
     a check that only folded case would pass this database and still fail
@@ -108,6 +121,7 @@ def test_an_accent_variant_is_detected(app, db):
     assert len(found) == 1 and sorted(found[0][1]) == ["Creme", "Crème"]
 
 
+@sqlite_source_only
 def test_three_variants_group_into_one_finding(app, db):
     _db.session.add_all([_ingredient("Rice"), _ingredient("rice"), _ingredient("RICE")])
     _db.session.commit()
@@ -117,6 +131,7 @@ def test_three_variants_group_into_one_finding(app, db):
     assert found[0][1] == ["RICE", "Rice", "rice"]
 
 
+@sqlite_source_only
 def test_the_check_covers_categories_not_only_ingredients(app, db):
     """D-INV-02 says "Affected: one column". It is not: `categories.name`
     and `restaurant_tables.name` carry the identical hazard, and an
@@ -150,6 +165,7 @@ def test_an_absent_table_is_not_an_error(app, db):
 # =============================================================================
 
 
+@sqlite_source_only
 def test_the_check_writes_nothing(app, db):
     _db.session.add_all([_ingredient("Rice"), _ingredient("rice")])
     _db.session.commit()
