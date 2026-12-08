@@ -14,11 +14,19 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from app.models.account_token import TokenPurpose
 from app.models.audit_log import AuditEvent
 from app.models.user import Role
-from app.routes.forms import AccountSetupForm, PasswordChangeForm
+from app.routes.forms import AccountSetupForm, PasswordChangeForm, ProfileForm
 from app.services import dashboard
-from app.services.accounts import AccountError, CodeRejected, change_password, redeem_code
+from app.services.accounts import (
+    AccountError,
+    CodeRejected,
+    change_password,
+    redeem_code,
+    update_own_profile,
+)
 from app.services.audit import record_event
-from app.utils.authorization import get_current_user, login_required, login_user
+from app.services.access import context_for
+from app.utils.authorization import _forbidden, get_current_user, login_required, login_user
+from app.utils.permissions import Permission, permissions_for
 from app.utils.errors import with_retry_after
 from app.utils.ratelimit import account_setup_limiter, password_change_limiter
 from app.utils.request_meta import client_ip, user_agent
@@ -34,9 +42,18 @@ def index():
     scope follows RBAC (customer: own data only; staff: operational counts,
     no money; admin: the business view)."""
     user = get_current_user()
-    data = {Role.CUSTOMER: dashboard.customer, Role.STAFF: dashboard.staff, Role.ADMIN: dashboard.admin}
-    context = data[user.role](user) if user.role == Role.CUSTOMER else data[user.role]()
-    return render_template(f"dashboard/{user.role.value}.html", user=user, **context)
+    if user.role == Role.CUSTOMER:
+        return render_template("dashboard/customer.html", user=user, **dashboard.customer(user))
+    # Workforce (DC1): the view follows the resolved membership permissions,
+    # not a role-keyed table -- which raised KeyError (HTTP 500) for the
+    # Owner and Manager roles. A broken context raises WorkforceContextError,
+    # answered with the D-AUTH-04 403 (AUTH-010).
+    held = permissions_for(context_for(user))
+    if Permission.REPORTS_VIEW in held:          # Owner, Admin, Manager: the business view
+        return render_template("dashboard/admin.html", user=user, **dashboard.admin())
+    if Permission.ORDERS_VIEW in held:           # Staff: operational, no money
+        return render_template("dashboard/staff.html", user=user, **dashboard.staff())
+    return _forbidden()
 
 
 def _form_errors(form, errors: dict[str, list[str]]) -> None:
@@ -47,6 +64,34 @@ def _form_errors(form, errors: dict[str, list[str]]) -> None:
         else:
             for message in messages:
                 flash(message, "error")
+
+
+@account_bp.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    """CUST-003: view and edit your own account details.
+
+    The signed-in account is the only subject -- no user id, role or status
+    is read from the request -- and the service applies the same username,
+    email and uniqueness rules registration does. Every change is audited
+    old -> new. Workforce accounts may use it too: it changes nothing an
+    authorization decision depends on.
+    """
+    user = get_current_user()
+    form = ProfileForm(obj=user) if request.method == "GET" else ProfileForm()
+    if form.validate_on_submit():
+        try:
+            changed = update_own_profile(
+                user, form.username.data, form.email.data,
+                audit=lambda fields: record_event(
+                    AuditEvent.CUSTOMER_PROFILE_CHANGED, success=True, user_id=user.id,
+                    ip_address=client_ip(), user_agent=user_agent(), metadata={"changed": fields}))
+        except AccountError as exc:
+            _form_errors(form, exc.errors)
+        else:
+            flash("Your details have been updated." if changed else "Nothing to change.", "success")
+            return redirect(url_for("account.profile"))
+    return render_template("account/profile.html", form=form, user=user)
 
 
 @account_bp.route("/password", methods=["GET", "POST"])

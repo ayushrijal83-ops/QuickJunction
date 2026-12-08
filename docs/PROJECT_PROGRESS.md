@@ -1,4 +1,18 @@
-# Quick Junction — Project Progress
+# Quick Junction — Project Progress
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
+
+> **This file is a history, not a current-state document (INT-005, reviewed
+> 2026-11-20).** Each milestone section describes what was true when that
+> milestone shipped, including its "next milestone" paragraphs and statements
+> such as "one payment per order" that later work superseded. It is
+> deliberately **not** rewritten: the record of what was believed at each
+> point is part of its value. For what is true now, read `docs/STATUS.md`;
+> for requirement-by-requirement status, read
+> `docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md`.
+
+
 
 > **Historical milestone log.** For the current, verified state of the
 > repository see **[`docs/STATUS.md`](STATUS.md)**; for the go-live gate see
@@ -1187,7 +1201,20 @@ No schema change was made in M08; no migration was added.
 | 36 | Inventory records quantities only — no unit cost, so no inventory valuation or COGS/profit | valuation needs purchase prices, out of scope; unrelated to #35 and still open |
 | 33 | ~~Migration `c3a9d7e21f58` not yet applied to live `quickjunctiondb`~~ — **closed**: applied and verified 2026-09-29 (see "M11 live MySQL verification") | — |
 | 28 | No production deployment configuration (no WSGI service unit, TLS termination, or reverse-proxy config in the repo) | **blocks production** — roadmap Phase 2 *[M0]* |
-| 40 | No partial/split payment ledger or outstanding-balance workflow: `payments.order_id` is unique, so an order is paid in full in one transaction or not at all; refunds alone can be partial. Found in the 2026-11-01 project health audit | a product decision, not a bug — relevant if split bills/installments are ever needed |
+| ~~40~~ | ~~No partial/split payment ledger or outstanding-balance workflow~~ — **corrected 2026-11-20 (INT-005, DOC-04).** Per-order partial payments have existed since M7.5.2/M7.5.3 and outstanding balances since FIN-005; the unique `payments.order_id` the original note described belongs to the retired legacy table. Only split bills and customer-level balances remain undecided (D-FIN-02, D-FIN-05 — not approved) | superseded; see `docs/STATUS.md` |
+
+| 41 | ~~Customer order history unpaginated~~ — **closed in DC12.** `orders.history` kept calling the unbounded `list_orders_for_user` after POS-014/NFR-001 built `list_orders_for_user_page` for exactly this page, so a long-standing customer's history rendered every order ever placed. Tests: `tests/test_orders.py` (4) | — |
+| 42 | ~~`?page=` overflow 500'd every paged list~~ — **found and closed in DC12.** `coerce_page` returned any integer given; `paged` multiplied it into an OFFSET, so `?page=99999999999999999999` raised `OverflowError` on `/admin/audit`, `/admin/payments`, inventory detail, the staff queue and customer history. Clamped to `MAX_PAGE = 1_000_000`. Tests: `tests/test_admin_operations.py` (2) | — |
+| 43 | ~~Twelve-month sales report 778 ms~~ — **addressed in DC12**: three correlated scalar subqueries replaced by one grouped aggregate; `totals_for` 247 ms → 91 ms at 10,000 orders, equivalence proven row-by-row first. Residual cost is the Python day/source/hour aggregation (~35,000 `Totals.add` calls), deliberately left | see `docs/TECHNICAL_RISKS.md` §8 |
+| 44 | ~~The S1 owner-slot migration refused **every** MySQL database~~ — **found and closed in DC14**, the first time the revision ever ran on MySQL. MySQL 8 returns `information_schema.CHECK_CONSTRAINTS.CHECK_CLAUSE` with its string literals escaped and charset-introduced (`_utf8mb4\'admin\'`), so the guard's `'([^']*)'` regex captured `admin\` and no allow-list ever matched: the migration aborted a healthy database. **The whole DC campaign was undeployable on the production engine.** Fixed by unescaping the clause where it is read, in `6c2d9e4f7a13` and `7d3e1f5a9c20` | — |
+| 45 | ~~`ai_usage_events` could not be downgraded on MySQL~~ — **found and closed in DC14.** The downgrade dropped `ix_ai_usage_events_actor_id` before the table, but that index backs the `actor_id` foreign key, which MySQL refuses (error 1553); SQLite has no such rule. `DROP TABLE` takes its own indexes and FK with it, so the explicit drops were removed. The same flaw survives in three pre-M10 revisions, deliberately, as known issue #32 | — |
+| 46 | ~~`receipt_paper_width`'s CHECK was case-insensitive on MySQL~~ — **found and closed in DC14.** A plain `IN ('58mm','80mm')` is byte-exact on SQLite but not under MySQL's default collation, so `'58MM'` stored successfully and then could not be mapped back to a `ReceiptPaperWidth`, breaking every page that reads the restaurant profile. Hardened to `CAST(... AS BINARY)` in both the migration and the model, following the membership-role precedent; the pattern is now generalised in `app/models/enums.py` | — |
+| 47 | ~~The shared MySQL test schema leaked between test modules~~ — **found and closed in DC14.** `create_all()` only creates tables that are *missing*, so once a migration-named module left the schema at an older revision (the fixture wiped only *before* such modules, never after), the next module inherited it and failed on a pre-O2 `audit_logs` CHECK — as errors with no obvious owner, far from the cause. It also explained a concurrency guard that passed alone and failed only after the full suite. The fixture now wipes after as well, and `scripts/verify_mysql.py` wipes between steps | — |
+| 48 | ~~Four `@mysql_only` tests could never have passed~~ — **found and closed in DC14.** They expected `pytest.raises(Exception)`, but Flask-Migrate raises `SystemExit`, which derives from `BaseException`. Three further CHECK expectations used `IntegrityError`, which PyMySQL reports as `OperationalError` (3819). Both classes of mistake were invisible because the tests had never run on MySQL | — |
+| 49 | ~~An Owner-slot test demonstrated a CHECK, not the slot~~ — **found and closed in DC14.** It disabled `ck_users_role` on `users` while writing to `organization_memberships`: the wrong constraint on the wrong table, so the four collision cases passed because the *membership* CHECK rejected them. A test whose purpose is to show the slot works alone was proving something else. It now disables the right constraint and asserts the refusal names `uq_organization_memberships_one_owner` | — |
+| 50 | ~~An inventory test depended on `'Rice'` differing from `'rice'`~~ — **closed in DC14** by giving the second ingredient a genuinely different name; the assertion is about ordering by activity, not letter case. See #51 for the underlying divergence, which is a product question | — |
+| 51 | **Open.** `ingredients.name` is `unique=True`, and the engines disagree on what that means: SQLite compares bytes, so `'Rice'` and `'rice'` are two ingredients; MySQL's default collation treats them as one. A SQLite installation holding both **cannot be migrated to MySQL** — the unique index would reject it. Needs an owner decision (is `'Rice'` the same ingredient as `'rice'`?), recorded in `docs/DECISIONS_PENDING.md` as **D-INV-02**. Usernames already have a decided collation strategy (`tests/test_mysql_username_collation.py`); ingredient names do not | migration from a SQLite installation could fail; duplicate-looking ingredients |
+| 52 | ~~Two-admin deactivation race was flaky on MySQL~~ — **found and closed in DC14.** The test accepted only `AccountError` from the loser, but if the winner commits first the loser has itself been deactivated and is correctly refused with `PermissionDenied`. Both are right; which one occurs is genuinely racy. It now accepts either, and still asserts exactly one success, one refusal and exactly one active admin remaining | — |
 
 Full ranked pre-production list: `docs/SECURITY.md` §17.
 
@@ -5878,9 +5905,911 @@ payment-ledger or enforcement code changed.
 
 ## Next
 
-Review and approval. Then the remaining O3.6 requirements in dependency
-order: AUTH-007 (how the grant maps are populated -- the gate for AUTH-009's
-11 service findings), then AUTH-010, then AUTH-008 enforcement, which comes
-only after the disagreement log has been reviewed.
+Review and approval. AUTH-007 is implemented below. Then AUTH-010, then
+AUTH-008 enforcement, which comes only after the disagreement log has been
+reviewed.
 
 ---
+
+# AUTH-007 -- Membership-based permission resolution (D-AUTH-02)
+
+**Implemented, not approved and not committed.** Enforcement is **not**
+enabled. This milestone changes what a permission answer is *computed from*;
+it changes no response, because nothing computes one yet.
+
+## The decision
+
+> Membership-role grants **replace** compatibility grants; they are not
+> unioned. No broader global-role fallback when membership resolution fails.
+> A Manager must not regain Admin-only permissions such as `refunds.create`.
+> -- D-AUTH-02, approved by the product owner 2026-11-17 (G1)
+
+Two implementation decisions were approved with this plan on 2026-11-19:
+**Option A** (the runtime grant maps mirror the approved O3.5 policy
+explicitly rather than importing it) and the **D-AUTH-08 trust statement**
+now recorded in `docs/SECURITY.md` §4.3.
+
+## What this adds
+
+`permissions_for()` (`app/utils/permissions.py`) used to return
+`COMPATIBILITY_GRANTS[global_role]` unioned with two empty membership-role
+maps. It now answers from the membership role alone:
+
+| The context carries | The answer |
+| --- | --- |
+| an organization role (`owner`, `admin`) | that role's grant set, organization-wide |
+| no organization role, a branch role (`manager`, `staff`) | that role's grant set, **with** the branch it is held at |
+| a branch role but no branch | nothing |
+| no membership role | nothing -- no fallback (D-AUTH-02) |
+| a customer global role | nothing, whatever role is attached (D-AUTH-10) |
+| inactive, or STAFF awaiting approval | nothing (D-AUTH-10) |
+
+Exactly one role decides, the organization role first -- no union of the
+two, no second chance for what the first policy denied. It is the same rule,
+in the same order, as `app/services/authz_shadow.py`'s `_policy_for` /
+`decide`, which was **not** touched: that module reads the policy directly,
+and a test now checks the two agree for every role and every permission.
+
+**The customer guard was added while writing the 180-case expectations.**
+A customer is *eligible* (active, and `staff_approved` gates STAFF only), so
+under a membership-role-only rule a context built by hand with a customer
+global role and a membership role would have held that role's permissions --
+where the old union held nothing, because `COMPATIBILITY_GRANTS[CUSTOMER]`
+is empty. No such context can be resolved (CUSTOMER is not a workforce role
+and may not hold a membership row), but D-AUTH-10 states that customers hold
+no workforce permission and `decide()` already answers `not_workforce`
+first, so the guard makes the guarantee structural instead of merely
+unreachable, and keeps the two functions in step.
+
+**The grant maps are a mirror, pinned in both directions.**
+`ORGANIZATION_ROLE_GRANTS` / `BRANCH_ROLE_GRANTS` now hold the approved
+policy's allowed sets, written out in full per role like the policy itself.
+They are mirrored rather than imported because `app/utils/role_matrix.py`
+imports `app/utils/permissions.py` -- the dependency cannot be reversed --
+and because the policy validates itself at import and raises
+`PolicyDefinitionError` on a definition it cannot accept, which must not
+become an application-startup or authorization-path failure. Parity is
+asserted per role **in both directions**, so neither side can gain or lose a
+permission alone, and `_validate_grants()` raises `GrantDefinitionError` at
+import for an incomplete map, a non-frozenset grant, or a branch role
+carrying organization-scoped authority.
+
+`COMPATIBILITY_GRANTS` stays as **reference evidence only** -- the O3.1
+baseline per global role, which AUTH-008 needs in order to state route by
+route what it changes. No decision reads it.
+
+## Resolution is not enforcement
+
+**Nothing reads any of this.** No route and no service calls
+`permissions_for()`, `has_permission()` or `require_permission()`; every gate
+is still `require_role` on `users.role`, as the O3.1 baseline pins. A new
+test asserts that by AST over every production module, so the guarantee is
+structural rather than a claim -- and it is what AUTH-008 will break
+deliberately, route by route. `require_role`, `login_required`,
+`customer_required`, session revocation, the 36 customer/public route pairs
+and every service's own `actor.role` check are untouched. R1--R3 are still
+`NOT_ENFORCED` metadata (AUTH-012) and the R5 cap still reads `users.role`
+(AUTH-013).
+
+The measured effect on a **resolved** context, which is the regression
+statement for this milestone:
+
+| Role | Before | After | Difference |
+| --- | --- | --- | --- |
+| Branch Staff | 10 | 10 | **none** -- the Branch Staff policy is exactly the staff compatibility grant |
+| Organization Admin | 24 | 25 | `organization.view`; nothing removed |
+| Owner | 0 | 26 | the whole set, from membership policy |
+| Branch Manager | 0 | 14 | the whole set, still denied all 12 its policy denies |
+| Customer | 0 | 0 | none |
+
+`organization.view` is the only widening for a role that exists today, and
+it is mapped to **no route and no service** (a test pins that, listing the
+two files that so much as name it). It is flagged for the product owner, not
+invented here.
+
+One deliberate behaviour change with no user-visible effect: a
+**membership-blind** context -- every context `auth_context_for_user()`
+builds, by its own contract -- now holds nothing where it used to hold its
+global role's grants. That is fail-closed and reaches no user, because the
+one helper affected, `@permission_required`, guards no route. AUTH-008
+re-points it at the resolver; until then its response parity with
+`require_role` holds for every denied account class and is deliberately
+suspended for the classes the legacy gate admits, which it now refuses with
+the same `_forbidden()` 403.
+
+## Not in this work
+
+AUTH-008, AUTH-009, AUTH-010, AUTH-012, AUTH-013 and AUTH-018 are untouched.
+All 11 `test_gap_*` service-authorization findings in
+`tests/test_authz_baseline_services.py` remain **open** (D-AUTH-11 assigns
+them to AUTH-009, which this milestone unblocks). Shadow mode stays
+observational, its evaluator unmodified, and the set of enforced routes is
+unchanged (there is none). No AUTH-006 or O3.6 work was redone: the resolver
+is reused exactly as committed.
+
+## Verification
+
+`tests/test_permission_resolution.py` is new (305 tests) and carries:
+
+- the **104-case acceptance matrix** -- 4 membership roles x 26 permissions,
+  the MRDR's named criterion ("a test proving no role holds a permission its
+  O3.5 policy denies"). Checked in both directions, so it cannot pass by
+  granting nothing: every denied permission is refused *and* every allowed
+  one is held. Stated again as four set equalities, and as the approved
+  counts (Owner 26/0, Admin 25/1, Manager 14/12, Staff 10/16);
+- bidirectional policy <-> runtime parity and completeness, per role, plus
+  three `GrantDefinitionError` tests (incomplete map, organization-scoped
+  branch grant, non-frozenset) and an AST check that the validator raises
+  rather than asserts;
+- the 45 context shapes for "replace, never union", the Manager-under-ADMIN
+  conflict permission by permission, organization vs branch scope (18
+  branch-scoped x 2 branch states, 8 organization-scoped x 2 branch roles),
+  eligibility (16 cases) and the customer guard;
+- the resolved path end to end: an enrolled account of each of the four
+  roles resolving to exactly its policy set, and revoked / missing
+  membership, missing assignment, an assignment to another branch, an
+  inactive account and a customer all yielding no permission;
+- unknown and raw identifiers denied to an **Owner** context, so the denial
+  is the type check rather than an empty grant;
+- enforcement-off: the AST check above, `POLICY_RESTRICTIONS` all
+  `NOT_ENFORCED`, and shadow-mode agreement for every role and permission.
+
+Deliberately re-pointed pinned tests, each with its before/after written in
+the test itself and **no test deleted or weakened**:
+
+- `tests/test_role_matrix.py`: the 180-case context matrix
+  (`test_permissions_for_ignores_the_policy` ->
+  `test_permissions_for_answers_from_the_policy`, now 180 exact sets drawn
+  from the policy instead of 5 from the compatibility map);
+  `test_runtime_role_grant_maps_are_still_empty` -> parity with the policy;
+  the branch-manager test (held none of the manager additions -> holds
+  exactly those four and none of the 12 denied, for three global roles); the
+  R1--R3 metadata tests (split, so the membership-blind case is asserted
+  separately); the resolver-side grant test (now asserts the measured
+  Admin/Staff delta); and the policy-reader allowlist **split** into "may
+  import" (nobody new) and "may mention" (`app/utils/permissions.py`, which
+  must document the mirror and where its parity is pinned) -- the AST import
+  check still covers every production module, including that one.
+- `tests/test_permissions.py`: 13 re-points. The two gate-evidence tests now
+  read `COMPATIBILITY_GRANTS` directly instead of through a context that no
+  longer answers from it -- the same comparisons over the same data -- and a
+  **new** companion asserts the same 54 workforce routes x 3 workforce
+  account classes answer identically from a *resolved* membership context,
+  which is what makes AUTH-008's migration safe for today's accounts.
+- `tests/test_membership_roles.py` (2) and `tests/test_authz_shadow.py` (1).
+
+The **fresh-interpreter policy-import inertness probe is unchanged and still
+passes**: importing the policy still alters no grant map, no scope and no
+`permissions_for` answer.
+
+**SQLite only. MySQL is not verified and is not claimed.**
+
+## Files changed
+
+`app/utils/permissions.py` (the resolution rule, the two grant maps,
+`GrantDefinitionError` / `_validate_grants`, docstrings),
+`app/utils/role_matrix.py` (**docstring only** -- two passages AUTH-007
+falsified; no policy data, validation or logic),
+`tests/test_permission_resolution.py` (new), `tests/test_permissions.py`,
+`tests/test_role_matrix.py`, `tests/test_membership_roles.py`,
+`tests/test_authz_shadow.py`, `docs/SECURITY.md` (new section 4.3, including
+the D-AUTH-08 trust statement),
+`docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md` (AUTH-007, and AUTH-002's
+union constraint recorded as resolved), `docs/PROJECT_PROGRESS.md`. No route,
+view, service, decorator, model, migration or payment-ledger change; no
+migration was needed.
+
+## Next
+
+Review and approval. Then, in dependency order: **AUTH-010** (the HTTP answer
+for a broken workforce context, D-AUTH-04), then **AUTH-008** route
+enforcement -- which needs the shadow disagreement log reviewed first
+(D-AUTH-05) and must re-point `@permission_required` at the resolver -- and
+then **AUTH-009**, whose 11 service findings this milestone unblocks.
+
+---
+
+# DC13 — D-POS-02: bill numbering and 58/80 mm receipt paper (2026-11-20)
+
+The owner answered D-POS-02 in part. Only the approved work was built; the
+unresolved part was left unresolved on purpose.
+
+## Decided by the owner
+
+1. **The order id is the bill number.** No separate invoice sequence, no
+   gapless numbering at this stage.
+2. **Both 58 mm and 80 mm** thermal rolls are supported.
+3. **The legally required receipt fields are explicitly unresolved.**
+
+## What changed
+
+**Numbering needed no behaviour change** — the receipt already printed the
+order id — so what it got was guards: the bill is labelled `Bill / order
+#<id>`, and tests assert no second number is printed, that a reprint prints
+the same number, and that **no table, column or sequence in the mapped
+schema allocates an invoice number**. The declined option is asserted
+absent rather than assumed absent.
+
+**Paper width was the real work.** `app/services/receipt.py` (new) holds the
+two layouts; `restaurant_profile.receipt_paper_width` (migration
+`c3a9e5d17f64`, `NOT NULL`, server default `80mm`) holds the one this till
+uses, set at `/admin/settings/restaurant`. The `@page` box is sized to each
+roll's **printable** width (58 → 48 mm, 80 → 72 mm), not the paper width: a
+thermal head cannot reach the edge of the roll, and the right-hand column of
+a bill is every money value on it. The narrow roll is a smaller layout and
+not a shorter bill — a parametrised test renders both widths and asserts the
+same set of facts (every line, unit price, quantity, line total, note,
+discount reason, ledger entry, settled total, balance) appears in each.
+
+`?paper=58mm` / `?paper=80mm` previews the other roll, writes nothing
+(asserted), and falls back to the configured width on anything
+unrecognised — the same tolerance `coerce_page` applies.
+
+**The statutory fields were left open**, and the receipt template says in
+its own comment that no compliance claim is made. D-POS-02 is recorded as
+**partly answered** and **remains the pilot blocker**.
+
+## The migration risk worth naming
+
+The new column carries a CHECK, so SQLite rebuilds the table — and
+SQLAlchemy cannot reflect CHECK constraints, so a plain batch rebuild would
+have silently dropped `ck_restaurant_profile_singleton`, the only thing
+preventing a second restaurant row. The migration passes an explicit
+`copy_from` definition, and the tests assert all three constraints exist
+**and are still enforced** afterwards. A lost guard of that kind raises
+nothing anywhere and would surface as a duplicate profile row in production.
+
+## Not proven
+
+**No physical printer has been tested.** POS-010 stays class E, and its
+requirement is now specific: a real 58 mm and 80 mm thermal printer.
+
+## Files changed
+
+`app/models/enums.py` (`ReceiptPaperWidth`),
+`app/models/restaurant_profile.py` (the column),
+`app/services/receipt.py` (**new** — the two layouts),
+`app/services/restaurant.py` (validation, the audited field set),
+`app/routes/forms.py`, `app/routes/admin_settings.py`,
+`app/routes/staff_orders.py` (the receipt route resolves the layout),
+`app/templates/staff/receipt.html` (layout-driven stylesheet, the bill-number
+label, the preview link), `app/templates/admin/restaurant.html`,
+`migrations/versions/c3a9e5d17f64_add_receipt_paper_width.py` (**new**),
+`tests/test_receipt_paper_width.py` (**new**, 46),
+`tests/test_receipt_paper_width_migration.py` (**new**, 12), and the five
+existing test files whose fixtures construct the restaurant profile form or
+`RestaurantInput` (`test_m5_catalog.py`, `test_authz_baseline_routes.py`,
+`test_authz_baseline_services.py`, `test_permissions.py`,
+`test_service_authorization.py`). Documentation: the MRDR (POS-010, UX-008,
+the D-POS-02 register row), `DECISIONS_PENDING.md`,
+`VERIFICATION_CHECKLIST.md`, `RMS_FEATURE_INVENTORY.md`,
+`RMS_DEVELOPMENT_COMPLETION_REPORT.md`, `PROJECT_COMPLETION_EXECUTION.md`,
+`TECHNICAL_RISKS.md`, `MYSQL_VERIFICATION.md`, `DEPLOYMENT_AND_PILOT.md`,
+`RELEASE_READINESS.md`, `PRODUCTION_READINESS.md`, `DATABASE.md`, `STATUS.md`.
+
+## Evidence
+
+`tests/test_receipt_paper_width.py` (47) and
+`tests/test_receipt_paper_width_migration.py` (12), both new. Migration
+chain: **26 revisions, linear, single base `abf997064564`, single head
+`c3a9e5d17f64`**, no branch points; the revision was exercised upgrade →
+downgrade → re-upgrade on a disposable SQLite file. Route count unchanged
+at 92 — the width is a query parameter on the existing receipt route.
+
+**Full suite: 5,146 passed, 95 skipped, 1 xfailed, 0 failed** (12m04s,
+local SQLite). `tests/test_m5_migration.py`'s pinned migration head was
+updated from `b7d1f4a9c382` to `c3a9e5d17f64`, which is what that guard
+exists to force.
+
+**SQLite only. MySQL is not verified and is not claimed.**
+
+## Next
+
+The owner's remaining D-POS-02 part: have the statutory receipt fields
+confirmed by an appropriate Nepal tax authority or a qualified accountant.
+Everything else in `docs/DECISIONS_PENDING.md` is unchanged.
+
+---
+
+# DC14 — MySQL 8.0 verification of the DC campaign (2026-11-21)
+
+The project's largest standing risk, closed. Everything from DC1 onwards had
+only ever run on SQLite.
+
+**It was runnable all along.** The previous session concluded "blocked on
+credentials" after checking for a MySQL service and for `mysql`/`mysqldump`
+on `PATH`. Both checks were too narrow: a disposable `quick_junction_test`
+database already existed with `ALL PRIVILEGES` granted to the application
+account, and `find_mysql_binary` already falls back to the MySQL install
+folder for the client binaries. No new credentials and no Docker were needed.
+
+**MySQL 8.0.46, head `c3a9e5d17f64`, database `quick_junction_test`.** The
+developer database was never written to; the safety gate that refuses any
+target not named `*_test` fired correctly once during setup.
+
+## What it found
+
+**Nine genuine defects. Two were in product code and meant the campaign
+could not be deployed on MySQL at all:** the S1 owner-slot migration refused
+*every* MySQL database because MySQL escapes the quotes in
+`information_schema` CHECK text (known issue #44), and the `ai_usage_events`
+downgrade was impossible because it dropped an index backing a foreign key
+(#45). Both had passed on SQLite indefinitely.
+
+The rest: a DC13 CHECK that was case-insensitive on MySQL (#46); test-schema
+leakage between modules, since `create_all()` does not update an existing
+table (#47); four `@mysql_only` tests that could never have passed, because
+`pytest.raises(Exception)` cannot catch `SystemExit` (#48); an Owner-slot
+test that was demonstrating a CHECK rather than the slot it claimed to prove
+(#49); a case-only ingredient-name collision (#50); and a two-admin race
+that was flaky under load (#52).
+
+**One finding stays open as a product question:** `ingredients.name`
+uniqueness differs between the engines, so a SQLite installation holding both
+`'Rice'` and `'rice'` cannot be migrated to MySQL (#51). Recorded as
+**D-INV-02** with options and a recommendation, not decided.
+
+## Evidence
+
+**MySQL 8.0.46 full suite: 5,176 passed, 70 skipped, 1 xfailed, 0 failed.**
+**SQLite full suite: 5,151 passed, 95 skipped, 1 xfailed, 0 failed.** Schema
+matches the models after migrating (3); campaign migrations 76; ledger
+concurrency under real row locks 53; backup and restore 48, with real
+`mysqldump` round trips among them; all six CI guards at their exact pinned
+counts — including a **new** guard for the campaign migrations, which had
+none, which is why #44 and #45 survived this long.
+
+## Files changed
+
+`migrations/versions/6c2d9e4f7a13_add_owner_slot_and_manager_roles.py` and
+`7d3e1f5a9c20_add_completion_campaign_audit_events.py` (unescape MySQL CHECK
+text), `9b7c3e5d8f21_add_ai_usage_events.py` (drop the table, not its FK
+index), `c3a9e5d17f64_add_receipt_paper_width.py` (dialect-aware exact-value
+CHECK), `app/models/enums.py` (`exact_value_checks`, `exact_enum_column`),
+`app/models/restaurant_profile.py`, `tests/conftest.py` (wipe the shared
+MySQL schema after migration modules too), `scripts/verify_mysql.py` (wipe
+between steps; the receipt migration added to the campaign set),
+`.github/workflows/ci.yml` (the sixth guard), and the tests named above:
+`test_owner_slot_migration.py`, `test_campaign_events_migration.py`,
+`test_membership_roles_migration.py`, `test_mysql_concurrency.py`,
+`test_inventory_reporting.py`, `test_receipt_paper_width.py`,
+`test_receipt_paper_width_migration.py`.
+
+## What this does not establish
+
+Not CI (nothing is committed, so CI has never seen this work), not privilege
+separation (one account held every privilege), not performance on MySQL (the
+capacity probe only accepts SQLite), and nothing about a browser, device,
+printer, live Gemini call, deployment or pilot.
+
+## Next
+
+Commit approval, so CI can run this; then the owner decisions, D-POS-02's
+statutory fields first. Full detail in
+`docs/PROJECT_COMPLETION_EXECUTION.md` (DC14).
+
+---
+
+---
+
+# DC15 — the browser pass (2026-11-21)
+
+The last verification gap that needed no hardware, no credentials and no
+owner decision. DC14 recorded it as attempted and impossible: the Chrome
+extension was not connected in that environment. It was connected in this
+one, so the pass was run.
+
+**Target:** Chrome, against a throwaway SQLite database in the session
+scratchpad, migrated to head `c3a9e5d17f64` and seeded by
+`scripts/seed_demo.py`, served by the Flask development server on
+`127.0.0.1:5056`. The developer database was never touched and nothing was
+committed.
+
+**Viewport: 1265 x 575 CSS px** — the browser's own, and the only one
+available. See "Not done" below.
+
+## What was exercised
+
+A real customer signed in, browsed the menu, added an item to the cart,
+opened the cart, opened the checkout and **placed order #1**. Staff signed
+in and worked the order queue, the kitchen board, the floor plan and the
+order detail page. The **receipt was rendered at both paper widths**
+(D-POS-02): the 58 mm layout is visibly narrower than the 80 mm one, the
+bill number is the order id with no invoice sequence anywhere near it, and
+every money value sits inside the printable box at both widths. An admin
+opened sales, operations, inventory, payments, audit, menu, accounts,
+organization, assistant and the restaurant profile — whose **receipt paper
+width** control is the per-installation setting DC13 added — in **both** the
+light and the dark theme.
+
+**Zero console messages of any kind** across the entire pass: not one error,
+not one warning, on any page, in either theme.
+
+Two security behaviours were confirmed incidentally, in a real browser
+rather than against a header string: `GET /logout` does **not** end a
+session (it redirected to the account page with the session intact — logout
+is POST-only), and the **anti-framing header is enforced**, which is how the
+narrow-width probe below was discovered to be impossible.
+
+## What it found
+
+**One real defect — known issue #53 — and it is exactly the kind this pass
+existed to find.** On `/admin/reports/operations`, nine KPI tiles were
+rendering as **40 px slivers with their labels clipped**: `ORDERS PREPARED`
+showed as `OR PRI`, and the four "Kitchen preparation" tiles overlapped each
+other at the left edge of a 957 px container.
+
+The cause is a genuine CSS interaction, not a typo. `.qj-kpi` carries
+`container-type: inline-size` so that a long money value is sized against
+its own tile rather than the viewport — a deliberate and good decision. But
+inline-size containment also removes the element from intrinsic-width
+calculation, so as a flex item the tile no longer asks for the width of its
+contents and collapses to its padding. The stylesheet already knew this: a
+comment two sections further down says so, and fixes it — for
+`.qj-page-header .qj-kpi` and `.qj-kitchen-head .qj-kpi`. Any **other** flex
+row of tiles was unprotected, and four of them existed.
+
+**Why nothing caught it.** Every template rendered valid HTML. Every test
+passed. The DC10 structural audit asks whether tables can overflow and
+whether anything is pinned wider than a phone; a tile that collapses is
+neither. `scripts/http_smoke.py` fetched the page and got HTTP 200 with the
+right title, because the markup was never wrong. The defect existed only in
+layout, and layout only exists in a browser.
+
+## The fix
+
+`.qj-kpi-row > .qj-kpi { min-width: 11rem; height: auto; }`, with the class
+added to the four bare flex rows: `reports/operations.html` (two rows),
+`admin/payments.html`, `admin/account_detail.html` and `ai/assistant.html`.
+`admin/payments.html` also gained `flex-wrap`, which it lacked — two 11 rem
+tiles side by side would otherwise have forced a 320 px screen to scroll.
+
+A global `min-width` on `.qj-kpi` would have been the one-line version and
+would have been **wrong**: tiles placed by `partials/_dashboard.html` get
+their width from a grid column, and 11 rem inside a `col-6` overflows a
+320 px screen — trading a collapsed tile for a sideways-scrolling page. The
+comment in the stylesheet now says this, so the next person does not try it.
+
+## The guard
+
+`tests/test_responsive_and_empty_states.py::test_every_kpi_tile_sits_in_a_container_that_gives_it_a_width`
+asserts every `.qj-kpi` sits in a container that gives it a width: a grid
+column, or one of the three flex-row classes. It walks each template's
+`div`/`a` nesting to find the real ancestors — a fixed lookback window was
+tried first and **failed**, because the fourth tile of a row is further from
+its container's opening tag than any window worth choosing. Verified by
+mutation: removing `qj-kpi-row` from one row makes it fail, restoring it
+makes it pass.
+
+A second test keeps the flex-row minimum inside a 320 px screen less its
+gutters, so the fix cannot later be widened into the defect it replaced.
+
+## Also corrected
+
+`docs/TECHNICAL_RISKS.md` rated risk 1 — MySQL unverified — **High and
+pilot-blocking** in its summary table, while the section below it had been
+rewritten by DC14 to say "closed 2026-11-21". The table was stale. Both now
+say closed.
+
+## Not done, and not claimed
+
+**No page has been laid out at 390 px, 768 px or 1920 px.** Three routes to
+a viewport other than the browser's own were tried, and all three failed:
+
+1. `resize_window` reports success and changes nothing — `innerWidth` stays
+   at 1280 through every attempt, including after leaving full screen. The
+   screen here is 1280 x 800 CSS px, so 1920 px was out of reach regardless.
+2. Rendering a page in a 390 px same-origin iframe: blocked by the
+   application's own anti-framing header.
+3. `window.open` with a 390 px feature string: blocked without a user
+   gesture.
+
+Recorded rather than skipped, with the exact procedure to close it in
+`docs/TECHNICAL_RISKS.md` section 6. Nothing about devices, printers, a live
+Gemini call, CI, deployment or a pilot is established by any of this.
+
+## Files changed
+
+`app/static/css/app.css` (the `.qj-kpi-row` rule, and the comment explaining
+why it is not global), `app/templates/reports/operations.html`,
+`app/templates/admin/payments.html`,
+`app/templates/admin/account_detail.html`, `app/templates/ai/assistant.html`,
+`tests/test_responsive_and_empty_states.py` (two guards and the
+nesting walk), and the documentation: `docs/TECHNICAL_RISKS.md` (section 6
+rewritten, risk 1 reconciled), `docs/STATUS.md`,
+`docs/VERIFICATION_CHECKLIST.md` (CUST-019, KITCHEN-007, UX-012),
+`docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md`,
+`docs/RMS_FINAL_COMPLETION_REPORT.md`, `docs/PROPOSED_COMMITS.md` and this
+file.
+
+## Known issues
+
+**#53 — closed the day it was found.** See `docs/STATUS.md` "Open known
+issues".
+
+## Next
+
+Unchanged, and all of it is the owner's: commit approval, so CI can run any
+of this; D-POS-02's statutory receipt fields, which block the pilot; D-INV-02;
+the other 19 decisions; D-NFR-01; and a Gemini key and devices when a pilot
+is scheduled.
+
+---
+
+# DC16 — capacity measured on the production engine (2026-11-21)
+
+## Why
+
+Three documents carried the same sentence in different words: the capacity
+figures are SQLite figures, and `scripts/capacity_probe.py` only accepts a
+SQLite target. The product runs on MySQL. So the one engine that mattered
+was the one engine never measured — and D-NFR-01, when the owner answers
+it, will be answered against numbers from the wrong database.
+
+This needed no decision and no hardware. Only the probe's allow-list stood
+in the way.
+
+## What changed
+
+`scripts/capacity_probe.py` now accepts **either** a throwaway SQLite file
+(as before) **or** a MySQL database whose name ends in `_test` — the same
+rule `tests/conftest.py` and `scripts/verify_mysql.py` enforce, plus the
+same second check: it refuses a target that is the database `DATABASE_URL`
+points at, however it is named.
+
+Two supporting changes, both of which the first MySQL run demanded:
+
+* **It drops the schema before creating it.** On MySQL the target is a
+  shared `*_test` database that may still hold tables from an earlier run,
+  and `create_all()` does not alter an existing table — the trap behind
+  known issue #47. Without the drop, a run measures its predecessor's
+  schema.
+* **It no longer prints the password.** The script's first line of output
+  was the full connection URL, and on MySQL that URL carries the
+  application account's password. The output of this script exists to be
+  pasted into a report. Found on the first MySQL run; see "The second
+  defect" below.
+
+## The results
+
+1,000 customers, 10,000 orders over 365 days, medians of 5 runs, same
+machine, same seed, both engines. Full table in `docs/TECHNICAL_RISKS.md`
+section 2. The two headline rows:
+
+| Query | SQLite | MySQL 8.0.46 |
+| --- | ---: | ---: |
+| staff queue, all orders (page 50) | 4.42 ms | 4.12 ms |
+| sales report, twelve months | 193.80 ms | 195.66 ms |
+
+**The engines agree to within about 1 % on every query**, and that is the
+finding worth having.
+
+It **confirms the correction DC12 made to its own performance analysis**.
+DC12 found the twelve-month report's remaining cost was not the SQL but
+the ~35,000 `Totals.add` calls in Python, and said so against the
+expectation that the database was to blame. If the cost were in the
+database, two different databases would not land within 2 ms of each other.
+
+It also retires an assumption that has been load-bearing in this project's
+documents for weeks: that SQLite figures were a reasonable stand-in for
+MySQL ones. They were — but that is now measured rather than hoped.
+
+One previously recorded expectation **was not borne out**, and
+`docs/TECHNICAL_RISKS.md` section 8 now says so rather than dropping it:
+the old correlated-subquery shape was predicted to be much worse on MySQL
+than on SQLite. It cannot be tested, because that shape no longer exists in
+the code, and reverting the fix to measure it is not worth doing. The
+prediction is marked untestable, not quietly removed.
+
+## The second defect
+
+**The probe printed the application account's password**, in its first line
+of output, every run. On SQLite nobody noticed, because a SQLite URL has no
+credentials in it. The first MySQL run put
+`mysql+pymysql://qj_user:<password>@127.0.0.1:3306/quick_junction_test` on
+screen — in a script whose entire output is written to be pasted into a
+capacity report.
+
+Fixed by redaction, and the first fix was wrong in an instructive way: the
+obvious regex, `://([^:/@]+):[^@]*@`, stops at the *first* `@`, so a
+password containing `@` leaked its tail. The credentials are everything
+before the **last** `@` of the authority, which is what the code now
+computes by splitting rather than matching. Both cases are in the tests.
+
+## The guard
+
+`tests/test_capacity_probe_safety.py` — new, 20 tests. The probe is the
+most destructive script in the repository: it drops every table in its
+target and writes tens of thousands of rows. That was survivable by
+construction while it accepted almost nothing; widening the gate without
+testing it would not have been. It asserts the five accepted shapes, the
+six refused ones (the developer database, `_testing` which is not `_test`,
+a production-looking name, a non-probe SQLite file, an engine this project
+does not run on, and a URL naming no database), the `DATABASE_URL`
+collision check, that the drop precedes the create, that the output names
+the engine it measured rather than a hard-coded one, and that no printed
+URL carries a password.
+
+None of them opens a connection.
+
+## Files changed
+
+`scripts/capacity_probe.py`, `tests/test_capacity_probe_safety.py` (new),
+`docs/TECHNICAL_RISKS.md` (sections 2 and 8, and the ordering list),
+`docs/STATUS.md`, `docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md`
+(NFR-001), `docs/RMS_FINAL_COMPLETION_REPORT.md`,
+`docs/PROJECT_COMPLETION_EXECUTION.md`, `docs/PROPOSED_COMMITS.md` and this
+file.
+
+## What this does not establish
+
+**It is not a capacity claim, and D-NFR-01 is still undecided.** There is
+no response-time, concurrency or throughput target to compare any of these
+numbers against; that is the whole of risk §2 and it is unchanged. Both
+runs are single-threaded, with no HTTP, no template rendering and no
+concurrency, on a development machine. Nothing here says what a member of
+staff experiences on a real server under real load.
+
+---
+
+# DC17 — known issue #13, the deprecated migration engine (2026-11-21)
+
+## Why
+
+Going through `docs/STATUS.md`'s open known issues looking for anything
+that needed neither a decision, nor credentials, nor hardware, **#13 was
+the only one left**: "`migrations/env.py` uses deprecated `get_engine()`
+(breaks on Flask-SQLAlchemy 3.2)". It had been carried, unexamined, since
+the 2026-10-03 audit.
+
+## What was actually true
+
+Two things, and the issue as written got one of them wrong.
+
+**It does not break on 3.2.** `migrations/env.py` came from the
+Flask-Migrate template, which tries the legacy `db.get_engine()` first and
+falls back to `db.engine`. Flask-SQLAlchemy 3.2 removes the method, which
+raises `AttributeError`, which the fallback already catches. The upgrade
+would have been survived.
+
+**But the deprecated path is taken on every single migration today**, on
+the pinned Flask-SQLAlchemy 3.1.1, and says so:
+
+```
+DeprecationWarning: 'get_engine' is deprecated and will be removed in
+Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're
+using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
+```
+
+Confirmed by running `flask db current` under `-W error::DeprecationWarning`
+and reading the traceback, rather than by reasoning about it.
+
+That is worth fixing on its own terms. A deprecation that fires on every
+run is noise, and noise is where the next deprecation hides.
+
+## The fix
+
+Four lines: try `db.engine` first, keep `db.get_engine()` as the fallback
+for Flask-SQLAlchemy<3 and Alchemical, which have no `.engine`. The
+comment at the call site records why the template's order is wrong here,
+so nobody restores it from an upstream template later.
+
+## Verified
+
+Under `-W error::DeprecationWarning`, so a warning fails the command rather
+than scrolling past:
+
+| Path | Engine | Result |
+| --- | --- | --- |
+| `db upgrade` from empty, 26 revisions | SQLite | clean, head `c3a9e5d17f64` |
+| `db downgrade` one revision | SQLite | clean |
+| `db upgrade` again | SQLite | clean |
+| `db upgrade` from empty, 26 revisions | **MySQL 8.0.46** | clean, head `c3a9e5d17f64` |
+
+The MySQL run used the disposable `quick_junction_test` database, wiped
+first with the suite's own `wipe_mysql_schema`.
+
+## The guard
+
+Two tests in `tests/test_migrations.py`:
+
+* `test_the_migration_chain_raises_no_deprecation_warning` runs the real
+  chain with warnings captured and fails on any `get_engine` deprecation.
+  It asserts the **behaviour**, so it will also catch a future dependency
+  that reintroduces one.
+* `test_env_py_prefers_the_modern_engine_attribute` asserts the ordering in
+  the source, so a revert shows up in the diff and not only in a warning
+  count.
+
+Mutation-checked: restoring the template's order fails both; restoring the
+fix passes both.
+
+## Files changed
+
+`migrations/env.py`, `tests/test_migrations.py`, `docs/STATUS.md` (#13
+closed), and this entry in `docs/PROJECT_PROGRESS.md` and
+`docs/PROJECT_COMPLETION_EXECUTION.md`.
+
+## What this does not establish
+
+Nothing about Flask-SQLAlchemy 3.2 itself, which is **not installed and was
+not tested** — the pin is 3.1.1 and DC17 did not change it. What is now
+true is narrower: the application no longer *uses* the method 3.2 removes,
+and the fallback that would have caught its absence is still there.
+
+---
+
+# DC15–DC17 — regression at campaign close (2026-11-21)
+
+**Full suite on SQLite: 5,175 passed, 95 skipped, 1 xfailed, 0 failed**,
+exit code 0, run on the final tree after every DC15, DC16 and DC17 change
+was in place.
+
+**5,271 collected**, which reconciles exactly: DC14's 5,151 passed, plus
+the **24 tests these three milestones added** — 2 responsive guards
+(DC15), 20 capacity-probe safety tests (DC16), 2 migration deprecation
+guards (DC17) — plus the unchanged 95 skips and 1 xfail. Nothing else moved.
+
+*A note on how the counts were read.* pytest's one-line summary did not
+survive into the captured output. The figures above come from the
+per-test progress characters, which are one per test, cross-checked
+against `--collect-only` (5,271) and against an exit code of 0, which
+rules out any failure or error. Recorded this way rather than quoted as
+a summary line that was not actually seen.
+
+**Also re-run on the final tree:** `scripts/http_smoke.py`, **55 checks,
+all passed**, server log clean — the full 55 this time, because the
+browser pass had left a real order for the receipt checks to print.
+
+**What was not re-run: the full suite on MySQL.** DC14's 5,176 stands as
+the MySQL figure. The DC15–DC17 changes are a stylesheet rule, five
+templates, `migrations/env.py` and three test modules; of these, the only
+engine-sensitive one is `migrations/env.py`, and **the full 26-revision
+chain was re-run from empty on MySQL 8.0.46** (DC17), plus the capacity
+probe (DC16). A full MySQL suite run takes about an hour and is the right
+thing to do in CI once the campaign is committed, not a third time by hand.
+
+## Documentation corrected at campaign close
+
+Five statements in the authoritative documents had drifted out of true and
+were reconciled during DC15–DC17. They are listed because a reader who
+spots one later should know it was found rather than missed:
+
+1. `docs/TECHNICAL_RISKS.md` rated risk 1 (MySQL unverified) **High and
+   pilot-blocking** in its summary table while the section below it, which
+   DC14 rewrote, said "closed 2026-11-21".
+2. `docs/RELEASE_READINESS.md` still listed MySQL verification among the
+   four kinds of missing evidence.
+3. NFR-001 in the register carried a "**Current evidence:** none. Capacity
+   has never been measured" bullet directly above two measurement sections.
+4. `docs/PRODUCTION_READINESS.md` C6 said the staff queue, customer
+   history and payments/audit views were **unpaginated** — they have been
+   paginated since DC3/DC5, and the last of them since DC12. C2 said
+   registered-user capacity was NOT STARTED / UNKNOWN.
+5. `docs/STATUS.md`'s "Next planned milestone" named **O3.6 as not
+   started**, when its shadow-mode part shipped in `e472ef0` and AUTH-006
+   in `af7105d`.
+
+`docs/RMS_DEVELOPMENT_COMPLETION_REPORT.md` was additionally given a
+superseded-by banner naming exactly which of its statements DC13–DC17 have
+overtaken, rather than being edited in place — it is the record of a
+position that was true on 2026-11-20.
+
+---
+
+# UI-1 — product-wide interface redesign (2026-11-21)
+
+The owner asked for the whole interface to be transformed into a premium
+SaaS product: premium minimalism as the foundation, with glassmorphism,
+claymorphism and neumorphism used where each earns its place, dark and
+light themes everywhere, and every template accounted for.
+
+## The decision that shaped the work
+
+`app.css` (1,666 lines) and `site.css` (635) already held a token system, a
+component layer and -- the part that mattered -- **contracts nine test
+modules assert against by path and by content**. Replacing them would have
+produced a cleaner diff and a worse outcome.
+
+So the redesign is a **third stylesheet**, `app/static/css/qj-ui.css`,
+loaded **last** in all three shells. It is the authority for tokens and
+components; the older sheets keep their layout underneath. A test asserts
+the load order, because that order is the entire mechanism.
+
+The same reasoning freed 29 templates: they share `.qj-page-header`, so
+the class was given the new page-head design in CSS instead of 29 files
+being rewritten to reach the same pixels.
+
+## What was built
+
+Four complete palettes (operations light and dark, customer dark and
+**light**), a spacing/radius/type/motion/elevation token set, 16 button
+variants with Bootstrap's own class names mapped onto them, and the four
+treatments each confined to a role: **glass** for things that float
+(topbar, customer nav, modals, dropdowns, toasts), **clay** for
+high-intent controls and empty states, **neumorphic** for segmented
+controls, minimalism everywhere else. A surface carries at most one.
+
+**The POS was rebuilt** -- `staff/order_new.html`, from a three-column
+table with a number box per row to a card grid with a sticky order panel.
+The server contract is byte-for-byte identical, which is what makes it a
+presentation change, and a test asserts each posted field against the
+template.
+
+**The customer site gained a light theme.** M6.1 built it dark-only, on
+purpose. It now opens dark -- keeping the approved Obsidian + Champagne
+identity -- and carries a full light token set and the switcher.
+
+## What the browser found
+
+Six defects, **every one of which rendered as valid HTML and passed every
+test**:
+
+1. Select chevrons tiling across the whole control.
+2. **Every customer hero losing its scrim**, stranding white text on a
+   photograph: `site.css` consumes `--qj-scrim` as a bare `r, g, b`
+   triplet, and the new token set had redefined it as a complete `rgba()`.
+3. The customer light theme resolving to nothing -- selectors anchored on
+   `body`, when `data-bs-theme` is on `<html>`.
+4. Hero type following `--qj-ink` into the light theme.
+5. A toast stretched to a full-height panel.
+6. **The whole floor-plan section being dead code**, written
+   `.qj-table-card` when the markup says `.qj-tablecard`.
+
+The sixth produced a reusable sweep -- every class the design system
+styles that appears in no template and neither other stylesheet -- which
+is in `docs/UI_REDESIGN_FINAL_REPORT.md` §5.
+
+## Evidence
+
+20+ pages in Chrome across four roles, **both themes in both shells**,
+**zero console messages**, no horizontal overflow. **Two orders placed end
+to end**: #1 through the rebuilt POS (Rs. 1,047.51, dine-in, T03, after
+validation correctly refused a dine-in with no table) and #2 through
+customer checkout (Rs. 394.37). `scripts/http_smoke.py` 55/55. The receipt
+re-rendered at both paper widths. 57 new guard tests.
+
+## One test was changed, deliberately
+
+`test_m6_design.py::test_guest_pages_get_the_customer_design_system`
+asserted the customer shell was dark-only with no switcher -- the M6.1
+decision, which the owner's direction supersedes. The replacement is a
+**stronger** contract: opens dark, **and** carries the pre-paint script,
+**and** declares its default, **and** offers the switcher; plus two new
+tests that the light theme resolves to tokens and that the hero does not
+follow `--qj-ink` into it. No assertion was weakened.
+
+## Not done
+
+**No layout verified at 390, 768, 1024, 1440 or 1920 px.** The responsive
+CSS is written and asserted; the rendering is not seen. The window will
+not resize in this environment (the screen is 1280 px), a 390 px
+same-origin iframe is refused by the application's own anti-framing header
+-- which the brief forbids bypassing, and which was not bypassed -- and
+sized popups are blocked with and without a real click. The manual
+procedure is in `docs/UI_REDESIGN_PROGRESS.md` §5. No screen-reader pass
+and no axe-style audit; neither tool is available here.
+
+Nothing about business logic, pricing, the payment ledger, permissions,
+CSP, CSRF or the printed bill changed. No dependency was added.
+
+## Regression at the close of UI-1
+
+**Full suite on SQLite: 5,237 passed, 95 skipped, 1 xfailed, 0 failed**,
+exit code 0.
+
+**5,344 collected**, against 5,271 before the redesign. The difference is
+exactly **+73**: 71 guards in `tests/test_design_system.py` and 2 new
+customer-theme tests in `tests/test_m6_design.py`. Nothing else moved --
+no test was removed and none was weakened.
+
+*How the counts were read.* pytest's one-line summary did not survive into
+the captured output, so the figures come from the per-test progress
+characters, cross-checked against `--collect-only` and an exit code of 0.
+The run covered 5,333 of the 5,344; the other **11** are the
+treatment-reachability cases, added after the run started, and the module
+they live in runs **71/71**. Recorded this way rather than quoted as a
+summary line that was not actually seen.
+
+**`scripts/http_smoke.py`: 55 checks, all passed** against the redesigned
+application, including the receipt at both paper widths.

@@ -1,4 +1,4 @@
-# Quick Junction — instruction dataset
+# TAVORA — instruction dataset
 
 > **Four versions exist.**
 >
@@ -26,7 +26,7 @@
 > `docs/AI.md` §11 for v2; `docs/AI.md` §13 for v3; §15 for v4.
 
 Hand-authored instruction data for fine-tuning the local Qwen3-0.6B-Base
-model to explain recommendations produced by Quick Junction's deterministic
+model to explain recommendations produced by TAVORA's deterministic
 recommendation engine.
 
 ## Purpose

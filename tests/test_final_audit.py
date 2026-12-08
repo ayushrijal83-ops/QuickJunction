@@ -18,6 +18,20 @@ PUBLIC_ENDPOINTS = {
     "auth.login", "auth.register", "account.setup",
     "cart.index", "cart.add", "cart.update", "cart.remove", "cart.clear",
     "main.switch_locale",  # M5: guests choose the menu language too; sets only a display preference
+    # UX-002: the restaurant's logo. Public because it is rendered in the
+    # header of customer pages -- which guests see -- and on printed
+    # receipts, so a session requirement would break both. It serves one
+    # fixed file, read-only, with no path taken from the caller and no
+    # information in it that is not already on the public home page.
+    "branding.logo",
+    # PRODUCTION_READINESS D7: the readiness probe is *not* public -- it is
+    # gated on a shared token (`READINESS_TOKEN`) because an orchestrator
+    # has no session. It appears in this allow-list because it answers
+    # **404**, not 401, to an unauthenticated caller: with no token
+    # configured the endpoint is absent rather than open, and a caller
+    # learns nothing about whether it exists. `tests/test_readiness.py`
+    # asserts that it discloses nothing without the token.
+    "readiness.readyz",
 }
 # Endpoints only STAFF/ADMIN may reach, and those only ADMIN may reach.
 STAFF_PREFIXES = ("staff_orders.", "staff_menu.", "kitchen.", "tables.board", "tables.set_status", "inventory.stock",

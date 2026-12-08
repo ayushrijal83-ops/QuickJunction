@@ -22,6 +22,7 @@ recipes.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -30,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.extensions import db
+from app.utils.paging import PAGE_SIZE, Page, coerce_page, paged
 from app.models.ingredient import Ingredient, StockUnit
 from app.models.menu_item import MenuItem
 from app.models.menu_item_ingredient import MenuItemIngredient
@@ -38,6 +40,8 @@ from app.models.stock_movement import MovementType, StockMovement
 from app.models.user import Role, User
 from app.services.audit import commit_with
 from app.services.errors import ValidationError
+from app.services.access import authorize, authorize_actor
+from app.utils.permissions import Permission
 
 _QTY = Decimal("0.001")
 MAX_QUANTITY = Decimal("1000000")
@@ -88,10 +92,12 @@ def _move(ingredient_id: int, delta: Decimal, movement_type: MovementType, *, ac
 # --- ingredients ---------------------------------------------------------------------
 
 
-def save_ingredient(ingredient: Ingredient | None, name, unit, minimum, is_active: bool, *,
+def save_ingredient(ingredient: Ingredient | None, name, unit, minimum, is_active: bool, *, actor: User | None = None,
                     audit=None) -> Ingredient:
     """Create or edit an ingredient's definition. Never touches its quantity
     -- opening stock is a PURCHASE movement, so it is on the ledger too."""
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.INVENTORY_MANAGE)
     name = (name or "").strip().lower()
     if not name or len(name) > 80:
         _fail("name", "Name is required (max 80 characters).")
@@ -122,8 +128,11 @@ def record_movement(ingredient: Ingredient, raw_type, raw_quantity, note: str | 
         _fail("movement_type", "Choose a movement type.")
     if movement_type not in MANUAL_TYPES:
         _fail("movement_type", "Sales are recorded automatically when an order completes.")
-    if movement_type == MovementType.ADJUSTMENT and actor.role != Role.ADMIN:
-        _fail("movement_type", "Only an admin can adjust stock counts.")
+    # AUTH-009: purchases, restocks and waste need inventory.record (the O3.1
+    # gap: any actor could record them); an adjustment needs inventory.adjust
+    # (Owner, Admin and -- by the approved policy -- Branch Manager).
+    authorize(actor, Permission.INVENTORY_ADJUST if movement_type == MovementType.ADJUSTMENT
+              else Permission.INVENTORY_RECORD)
     if movement_type in (MovementType.WASTE, MovementType.ADJUSTMENT) and not (note or "").strip():
         _fail("note", "Say why stock is being written off or corrected.")
     signed = movement_type == MovementType.ADJUSTMENT
@@ -138,9 +147,11 @@ def record_movement(ingredient: Ingredient, raw_type, raw_quantity, note: str | 
 # --- recipes ---------------------------------------------------------------------------
 
 
-def set_recipe(item: MenuItem, quantities: dict[int, str], *, audit=None) -> None:
+def set_recipe(item: MenuItem, quantities: dict[int, str], *, actor: User | None = None, audit=None) -> None:
     """Set per-portion quantities for ingredients already linked to ``item``
     (links come from the menu form). 0 = listed but not stock-tracked."""
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     links = {link.ingredient_id: link for link in
              db.session.query(MenuItemIngredient).filter_by(menu_item_id=item.id)}
     for ingredient_id, raw in quantities.items():
@@ -151,7 +162,9 @@ def set_recipe(item: MenuItem, quantities: dict[int, str], *, audit=None) -> Non
     commit_with(audit)
 
 
-def add_to_recipe(item: MenuItem, ingredient: Ingredient, raw_quantity, *, audit=None) -> None:
+def add_to_recipe(item: MenuItem, ingredient: Ingredient, raw_quantity, *, actor: User | None = None, audit=None) -> None:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     quantity = _quantity(raw_quantity, "recipe")
     link = db.session.get(MenuItemIngredient, (item.id, ingredient.id))
     if link is None:
@@ -291,3 +304,112 @@ def recipe_lines(item: MenuItem) -> list[MenuItemIngredient]:
 
 def since_days(days: int, today: date) -> date:
     return today - timedelta(days=days - 1)
+
+# --- INV-003: a movement history that is actually reachable ----------------------------
+
+
+def history_page(ingredient: Ingredient, page: int = 1, *, movement_type=None,
+                 page_size: int = PAGE_SIZE) -> Page:
+    """One page of an ingredient's movements, newest first.
+
+    ``history()`` above caps at 200 rows with no offset, which means a busy
+    ingredient's older movements simply cannot be read -- and stock history
+    is the record you go back to precisely when something has gone wrong.
+    The optional type filter is applied as an enum, never as text, so an
+    unknown value narrows to nothing rather than reaching SQL."""
+    query = (
+        db.session.query(StockMovement).options(selectinload(StockMovement.actor))
+        .filter_by(ingredient_id=ingredient.id)
+    )
+    if movement_type is not None:
+        query = query.filter(StockMovement.movement_type == movement_type)
+    return paged(query.order_by(StockMovement.created_at.desc(), StockMovement.id.desc()),
+                 page, page_size, {"type": movement_type.value if movement_type else ""})
+
+
+def coerce_movement_type(raw) -> MovementType | None:
+    """A movement type from a query string, or None for "all"."""
+    return MovementType(raw) if raw in {t.value for t in MovementType} else None
+
+
+# --- INV-006: inventory and ingredient-usage reporting ---------------------------------
+#
+# What the restaurant can honestly be told from the rows it already has:
+# how much of each ingredient was consumed, wasted, bought and corrected
+# over a period, and where each ingredient stands now against its minimum.
+#
+# **No money.** Valuing stock needs a costing method (D-INV-01, undecided)
+# and per-purchase prices the application does not record; ingredient costs
+# are a known gap (#36) and remain excluded scope. A report that invented a
+# value would be worse than one that declines to.
+
+
+@dataclass
+class IngredientUsage:
+    ingredient: Ingredient
+    consumed: Decimal          # used by completed orders (SALE)
+    wasted: Decimal
+    purchased: Decimal         # PURCHASE + RESTOCK
+    adjusted: Decimal          # signed corrections
+    movements: int
+
+    @property
+    def wastage_share(self) -> Decimal:
+        """Wasted as a share of everything that left the shelf. The number a
+        kitchen actually acts on -- 2 kg wasted means nothing until you know
+        whether 3 kg or 300 kg went out."""
+        out = self.consumed + self.wasted
+        if out <= 0:
+            return Decimal("0.0")
+        return (self.wasted * 100 / out).quantize(Decimal("0.1"))
+
+
+@dataclass
+class InventoryReport:
+    start: date
+    end: date
+    label: str
+    rows: list
+    below_minimum: list
+
+
+def build_inventory_report(start: date, end: date, label: str) -> InventoryReport:
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+
+    grouped = db.session.execute(
+        sa.select(StockMovement.ingredient_id, StockMovement.movement_type,
+                  sa.func.sum(StockMovement.quantity_change), sa.func.count())
+        .where(StockMovement.created_at >= lo, StockMovement.created_at < hi)
+        .group_by(StockMovement.ingredient_id, StockMovement.movement_type)
+    ).all()
+
+    by_ingredient: dict[int, dict] = {}
+    for ingredient_id, movement_type, total, count in grouped:
+        bucket = by_ingredient.setdefault(ingredient_id, {"counts": 0})
+        bucket[movement_type] = Decimal(str(total or 0))
+        bucket["counts"] += count
+
+    rows = []
+    for ingredient in list_ingredients():
+        bucket = by_ingredient.get(ingredient.id, {})
+        # SALE and WASTE are stored as negative changes; report them as the
+        # positive amounts a human would say out loud.
+        rows.append(IngredientUsage(
+            ingredient=ingredient,
+            consumed=abs(bucket.get(MovementType.SALE, Decimal("0"))),
+            wasted=abs(bucket.get(MovementType.WASTE, Decimal("0"))),
+            purchased=(bucket.get(MovementType.PURCHASE, Decimal("0"))
+                       + bucket.get(MovementType.RESTOCK, Decimal("0"))),
+            adjusted=bucket.get(MovementType.ADJUSTMENT, Decimal("0")),
+            movements=bucket.get("counts", 0),
+        ))
+    # Busiest first: an ingredient nothing happened to is not what an owner
+    # opened this page for.
+    rows.sort(key=lambda r: (-(r.consumed + r.wasted), r.ingredient.name))
+    return InventoryReport(
+        start=start, end=end, label=label, rows=rows,
+        # is_low is the model's own rule (Ingredient.is_low); the report
+        # must not re-state the low-stock threshold in a second place.
+        below_minimum=[i for i in list_ingredients() if i.is_low],
+    )

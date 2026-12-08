@@ -39,14 +39,33 @@ O2_EVENTS = {AuditEvent.MEMBERSHIP_CREATED, AuditEvent.MEMBERSHIP_REVOKED, Audit
              AuditEvent.BRANCH_ASSIGNMENT_REINSTATED}
 
 
+# The acting administrator's own enrollment rows. Since DC1 (AUTH-009) the
+# membership services authorize their actor from its resolved membership, so
+# ``boss`` is enrolled exactly as a real administrator is -- and the counting
+# helpers below leave those rows out, so every count in this file still means
+# what it meant: the rows the test itself caused.
+_BOSS_ROWS: dict[str, set[int]] = {"memberships": set(), "assignments": set(), "audit": set()}
+
+
+@pytest.fixture(autouse=True)
+def _no_boss_rows_yet():
+    for rows in _BOSS_ROWS.values():
+        rows.clear()
+
+
 @pytest.fixture
 def boss(installation_identity):
-    return make_user(username="boss", email="boss@example.com", password=PASSWORD, role=Role.ADMIN)
+    user = make_user(username="boss", email="boss@example.com", password=PASSWORD, role=Role.ADMIN)
+    _BOSS_ROWS["memberships"] = {m.id for m in _db.session.query(OrganizationMembership).filter_by(user_id=user.id)}
+    _BOSS_ROWS["assignments"] = {a.id for a in _db.session.query(BranchAssignment).filter(
+        BranchAssignment.membership_id.in_(_BOSS_ROWS["memberships"]))}
+    _BOSS_ROWS["audit"] = {r.id for r in _db.session.query(AuditLog)}
+    return user
 
 
 @pytest.fixture
 def cook(installation_identity):
-    return make_user(username="cook", email="cook@example.com", password=PASSWORD, role=Role.STAFF)
+    return make_user(enroll=False, username="cook", email="cook@example.com", password=PASSWORD, role=Role.STAFF)
 
 
 @pytest.fixture
@@ -69,13 +88,23 @@ def refused(text):
 
 def _o2_audit(event=None):
     rows = _db.session.query(AuditLog).filter(AuditLog.event_type.in_(O2_EVENTS)).order_by(AuditLog.id).all()
-    return [r for r in rows if event is None or r.event_type == event]
+    return [r for r in rows if r.id not in _BOSS_ROWS["audit"] and (event is None or r.event_type == event)]
+
+
+def _memberships():
+    """Every membership row except the acting administrator's own."""
+    return _db.session.query(OrganizationMembership).filter(
+        OrganizationMembership.id.notin_(_BOSS_ROWS["memberships"] or {-1}))
+
+
+def _assignments():
+    return _db.session.query(BranchAssignment).filter(
+        BranchAssignment.id.notin_(_BOSS_ROWS["assignments"] or {-1}))
 
 
 def _counts():
     _db.session.rollback()
-    return (_db.session.query(OrganizationMembership).count(), _db.session.query(BranchAssignment).count(),
-            len(_o2_audit()))
+    return _memberships().count(), _assignments().count(), len(_o2_audit())
 
 
 def _second_org_branch():
@@ -181,14 +210,14 @@ def test_add_member_and_assign_branch_write_rows_and_audit(installation_identity
 
 
 def test_pending_and_inactive_staff_can_be_members(installation_identity, boss):
-    pending = make_user(username="pend", email="pend@example.com", role=Role.STAFF, staff_approved=False)
-    inactive = make_user(username="gone", email="gone@example.com", role=Role.STAFF, is_active=False)
+    pending = make_user(enroll=False, username="pend", email="pend@example.com", role=Role.STAFF, staff_approved=False)
+    inactive = make_user(enroll=False, username="gone", email="gone@example.com", role=Role.STAFF, is_active=False)
     for user in (pending, inactive):
         assert org.add_member(user, actor=boss).status == ACTIVE
 
 
 def test_customers_cannot_be_members(installation_identity, boss):
-    diner = make_user(username="diner", email="diner@example.com", role=Role.CUSTOMER)
+    diner = make_user(enroll=False, username="diner", email="diner@example.com", role=Role.CUSTOMER)
     with refused("customer"):
         org.add_member(diner, actor=boss)
     assert _counts() == (0, 0, 0)
@@ -210,28 +239,44 @@ def test_assigning_a_revoked_membership_is_refused(installation_identity, boss, 
     org.revoke_membership(membership, actor=boss)
     with refused("revoked membership"):
         org.assign_branch(membership, branch, actor=boss)
-    assert _db.session.query(BranchAssignment).count() == 0
+    assert _assignments().count() == 0
 
 
 def test_assigning_another_organizations_branch_is_refused(installation_identity, boss, cook):
     membership = org.add_member(cook, actor=boss)
     _, other_branch = _second_org_branch()
+    # A second organization makes the installation identity itself invalid,
+    # so since DC1 no workforce actor can be resolved at all (fail closed,
+    # ``invalid_identity``) -- the data rule under test is reached as the
+    # system (actor=None, outside a request).
     with refused("different organization"):
-        org.assign_branch(membership, other_branch, actor=boss)
-    assert _db.session.query(BranchAssignment).count() == 0
+        org.assign_branch(membership, other_branch)
+    assert _assignments().count() == 0
 
 
 def test_only_an_active_admin_may_act(installation_identity, cook):
+    """Since DC1 (AUTH-009) the refusal is the authorization layer's: a staff
+    member lacks ``organization.members.manage`` and an inactive admin is
+    ineligible, so both are ``PermissionDenied`` -- and an un-enrolled
+    account has no context at all (``WorkforceContextError``). Before, the
+    service answered with its own "active administrator" message."""
+    from app.services.auth_context import WorkforceContextError
+    from app.utils.permissions import PermissionDenied
+
     other = make_user(username="cook2", email="cook2@example.com", role=Role.STAFF)
     retired = make_user(username="retired", email="retired@example.com", role=Role.ADMIN, is_active=False)
+    stray = make_user(enroll=False, username="stray", email="stray@example.com", role=Role.ADMIN)
+    baseline = _counts()
     for actor in (other, retired):
-        with refused("active administrator"):
+        with pytest.raises(PermissionDenied):
             org.add_member(cook, actor=actor)
-    assert _counts() == (0, 0, 0)
+    with pytest.raises(WorkforceContextError):
+        org.add_member(cook, actor=stray)
+    assert _counts() == baseline
 
 
 def test_add_member_without_an_identity_fails_and_creates_nothing(db):
-    cook = make_user(username="cook", email="cook@example.com", role=Role.STAFF)
+    cook = make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF)
     with pytest.raises(InstallationIdentityError):
         org.add_member(cook)
     assert _counts() == (0, 0, 0)
@@ -345,10 +390,16 @@ def test_failed_invitation_leaves_no_account_and_no_membership(installation_iden
 
 
 def test_invitation_without_an_identity_is_refused_cleanly(db):
-    boss = make_user(username="boss", email="boss@example.com", role=Role.ADMIN)
-    with pytest.raises(AccountError) as exc:
+    """Since DC1 the actor itself is resolved first, and with no installation
+    identity there is nothing to resolve it against: the invitation fails
+    closed with ``missing_identity`` before anything is written. (Before, the
+    service reached its own "No installation identity" message.)"""
+    from app.services.auth_context import WorkforceContextError
+
+    boss = make_user(enroll=False, username="boss", email="boss@example.com", role=Role.ADMIN)
+    with pytest.raises(WorkforceContextError) as exc:
         invite_staff(boss, "newcook", "newcook@example.com")
-    assert "No installation identity" in exc.value.errors["_general"][0]
+    assert exc.value.code == "missing_identity"
     assert _db.session.query(User).filter_by(username="newcook").count() == 0
     assert _counts() == (0, 0, 0)
 
@@ -402,12 +453,19 @@ def _login(client, username, portal):
 @pytest.mark.parametrize("portal, probe", [("staff", "/_test/staff"), ("admin", "/_test/admin")])
 def test_revoked_membership_does_not_change_sign_in_or_permissions(app, client, installation_identity, boss,
                                                                    portal, probe):
-    """Pinned O2 boundary: until O3, membership is a record, not a gate."""
-    user = boss if portal == "admin" else make_user(username="cook", email="cook@example.com",
+    """Pinned O2 boundary, narrowed by DC1: revoking a membership changes no
+    *account* row and not sign-in itself, and the role-gated test probes
+    still answer as before. (Workforce *routes* are now permission-gated and
+    do refuse a revoked membership -- pinned in
+    tests/test_authz_baseline_services.py.)"""
+    user = boss if portal == "admin" else make_user(enroll=False, username="cook", email="cook@example.com",
                                                     password=PASSWORD, role=Role.STAFF)
     _, branch = installation_identity
-    membership = org.add_member(user, actor=boss if user is not boss else None)
-    org.assign_branch(membership, branch)
+    if user is boss:
+        membership = _db.session.query(OrganizationMembership).filter_by(user_id=boss.id).one()
+    else:
+        membership = org.add_member(user, actor=boss)
+        org.assign_branch(membership, branch)
     org.revoke_membership(membership)
     account = _db.session.execute(sa.text(
         "SELECT role, is_active, staff_approved, session_version, password_hash FROM users WHERE id = :i"),
@@ -427,18 +485,19 @@ def test_revoked_membership_does_not_change_sign_in_or_permissions(app, client, 
 
 
 def test_list_members_reports_accounts_and_assignments(enrolled, cook):
-    [view] = org.list_members()
+    [view] = [v for v in org.list_members() if v.username != "boss"]   # the acting admin is a member too
     assert (view.username, view.role, view.account_active, view.status) == ("cook", Role.STAFF, True, ACTIVE)
-    assert [(a.branch_name, a.status) for a in view.assignments] == [("Quick Junction", ACTIVE)]
+    assert [(a.branch_name, a.status) for a in view.assignments] == [("TAVORA", ACTIVE)]
 
 
 def test_consistency_check_reports_each_kind_of_gap(installation_identity, boss, cook):
     _, branch = installation_identity
-    assert {i.kind for i in org.check_consistency()} == {"missing_membership"}  # boss and cook inserted directly
-    lonely = org.add_member(boss)  # no assignment
+    loner = make_user(enroll=False, username="loner", email="loner@example.com", role=Role.ADMIN)
+    assert {i.kind for i in org.check_consistency()} == {"missing_membership"}  # loner and cook inserted directly
+    lonely = org.add_member(loner)  # no assignment
     member = org.add_member(cook)
     org.assign_branch(member, branch)
-    diner = make_user(username="diner", email="diner@example.com", role=Role.CUSTOMER)
+    diner = make_user(enroll=False, username="diner", email="diner@example.com", role=Role.CUSTOMER)
     _db.session.execute(sa.text("INSERT INTO organization_memberships (organization_id, user_id, status, created_at)"
                                 " VALUES (:o, :u, 'active', CURRENT_TIMESTAMP)"),
                         {"o": lonely.organization_id, "u": diner.id})
@@ -448,29 +507,29 @@ def test_consistency_check_reports_each_kind_of_gap(installation_identity, boss,
     _db.session.commit()
     kinds = sorted(i.kind for i in org.check_consistency())
     assert kinds == ["active_assignment_under_revoked_membership", "customer_member", "missing_assignment",
-                     "missing_assignment"]  # boss (no assignment) and the customer row
+                     "missing_assignment"]  # loner (no assignment) and the customer row
 
 
 def test_cli_lists_members_and_writes_nothing(app, enrolled, boss, installation_identity):
-    org.assign_branch(org.add_member(boss), installation_identity[1])
-    before = _counts()
+    before = _counts()                     # boss is enrolled already, like any real admin
     result = app.test_cli_runner().invoke(args=["organization", "members"])
     assert result.exit_code == 0, result.output
     out = result.output
-    assert "Organization: Quick Junction" in out and "Members:      2" in out
+    assert "Organization: TAVORA" in out and "Members:      2" in out
     assert "cook  (account: staff, active)" in out
-    assert "Membership:  active" in out and "Branch:      Quick Junction -- active" in out
+    assert "Membership:  active" in out and "Branch:      TAVORA -- active" in out
     assert "Consistency:  OK" in out
-    assert "does not grant access" in out
+    assert "Workforce access follows the membership" in out   # DC1: was "does not grant access"
     assert _counts() == before
 
 
 def test_cli_reports_inconsistencies_with_exit_status_1(app, installation_identity, boss):
-    invite_staff(boss, "newcook", "newcook@example.com")  # enrolled; boss (inserted directly) is not
+    invite_staff(boss, "newcook", "newcook@example.com")  # enrolled, like boss
+    make_user(enroll=False, username="loner", email="loner@example.com", role=Role.ADMIN)  # inserted directly
     result = app.test_cli_runner().invoke(args=["organization", "members"])
     assert result.exit_code == 1
     assert "newcook  (account: staff, invited)" in result.output
-    assert "[missing_membership] boss (admin) has no organization membership." in result.output
+    assert "[missing_membership] loner (admin) has no organization membership." in result.output
 
 
 def test_cli_without_an_identity_fails_clearly(app, db):
@@ -532,7 +591,7 @@ def test_seed_demo_enrolls_staff_and_admin_but_not_the_customer(app, installatio
     assert _run_seed(app, monkeypatch) == 0
     members = {m.user.username for m in _db.session.query(OrganizationMembership)}
     assert members == {"staff", "admin"}
-    assert _db.session.query(BranchAssignment).count() == 2
+    assert _assignments().count() == 2
     assert org.check_consistency() == []
     assert _run_seed(app, monkeypatch) == 0  # idempotent: nothing duplicated
     assert _counts()[:2] == (2, 2)

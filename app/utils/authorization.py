@@ -41,6 +41,14 @@ _VERSION_KEY = "sv"
 
 def login_user(user: User) -> None:
     locale = session.get("locale")  # a display preference, not an authority (M5)
+    # CUST-010: the cart a shopper filled before signing in survives, merged
+    # with whatever the session already held (app/utils/cart.py::merge_carts).
+    # Like the locale it carries no authority -- only menu item ids and
+    # quantities, re-resolved against the live menu on every read -- so
+    # keeping it across the session reset grants nothing.
+    from app.utils.cart import get_cart, merge_carts, save_cart
+
+    cart = get_cart()
     session.clear()  # drop any pre-authentication session state first
     if locale:
         session["locale"] = locale
@@ -50,6 +58,14 @@ def login_user(user: User) -> None:
     # (and every other one issued before that logout) stop validating.
     session[_VERSION_KEY] = user.session_version
     session.permanent = True
+    if cart:
+        # The session was cleared just above, so there is no second cart to
+        # merge with here -- the cart lives only in the session, never per
+        # account. ``merge_carts`` is still what writes it back, because it
+        # is what re-applies the cart's bounds to data that came in over the
+        # cookie; it is also where a stored per-account cart would merge if
+        # one is ever added.
+        save_cart(merge_carts(cart, get_cart()))
     g.current_user = user
 
 

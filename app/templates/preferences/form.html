@@ -14,7 +14,7 @@
     <div class="card shadow-sm">
       <div class="card-body p-4">
         <form method="post" action="{{ url_for('preferences.preferences') }}" novalidate>
-          {{ form.csrf_token }}
+          {{ form.csrf_token(id=False) if form.csrf_token }}
           {{ select(form.dietary_preference,
                     help="Used as a strict filter: we never suggest something your diet excludes.") }}
           {{ select(form.cuisine_preference) }}

@@ -35,6 +35,8 @@ from app.models.menu_item import MenuItem, MenuItemTranslation
 from app.models.user import Role, User
 from app.services.audit import commit_with
 from app.services.errors import ValidationError
+from app.services.access import authorize, authorize_actor
+from app.utils.permissions import Permission
 
 MIN_PRICE = Decimal("0.01")
 MAX_PRICE = Decimal("100000.00")
@@ -150,7 +152,9 @@ def _category_name_taken(name: str, *, exclude_id: int | None = None) -> bool:
     return query.first() is not None
 
 
-def create_category(data: CategoryInput, *, audit=None) -> Category:
+def create_category(data: CategoryInput, *, actor: User | None = None, audit=None) -> Category:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     name = data.name.strip()
     errors: dict[str, list[str]] = {}
 
@@ -176,7 +180,9 @@ def create_category(data: CategoryInput, *, audit=None) -> Category:
     return category
 
 
-def update_category(category: Category, data: CategoryInput, *, audit=None) -> Category:
+def update_category(category: Category, data: CategoryInput, *, actor: User | None = None, audit=None) -> Category:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     name = data.name.strip()
     errors: dict[str, list[str]] = {}
 
@@ -300,7 +306,9 @@ def _commit_menu_item(item: MenuItem, audit) -> None:
         raise MenuItemError({"translations": [_CONCURRENT_EDIT]})
 
 
-def create_menu_item(data: MenuItemInput, *, audit=None) -> MenuItem:
+def create_menu_item(data: MenuItemInput, *, actor: User | None = None, audit=None) -> MenuItem:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     (name, description, category, price, cuisine, spice_level, dietary_type, sort_order,
      translations) = _validate_menu_item_input(data)
 
@@ -321,10 +329,12 @@ def create_menu_item(data: MenuItemInput, *, audit=None) -> MenuItem:
     return item
 
 
-def update_menu_item(item: MenuItem, data: MenuItemInput, *, audit=None) -> MenuItem:
+def update_menu_item(item: MenuItem, data: MenuItemInput, *, actor: User | None = None, audit=None) -> MenuItem:
     """Edit an item's details. Never writes ``is_available`` -- not even the
     value it was loaded with -- so an edit form opened before a sold-out
     change cannot undo it; availability changes only via ``set_availability``."""
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     (name, description, category, price, cuisine, spice_level, dietary_type, sort_order,
      translations) = _validate_menu_item_input(data)
 
@@ -366,10 +376,78 @@ def public_menu_query():
     )
 
 
-def list_public_menu_items(category_id: int | None = None) -> list[MenuItem]:
+# CUST-008: the attribute filters the public menu accepts. Each is an
+# **allow-list of enum values**: a value that is not a member of the enum is
+# dropped, never passed to the database and never echoed back into the page.
+MENU_FILTERS: dict[str, type] = {"cuisine": Cuisine, "dietary_type": DietaryType, "spice_level": SpiceLevel}
+MAX_SEARCH_LENGTH = 60
+
+
+def parse_menu_filters(raw: dict) -> dict[str, object]:
+    """Turn request arguments into the filters the menu will actually apply.
+
+    Unknown keys, unknown enum values and blank values are dropped; the
+    search term is trimmed and length-bounded. The result is what the page
+    re-renders its controls from, so what the shopper sees is exactly what
+    was applied -- a rejected value cannot linger in the form."""
+    filters: dict[str, object] = {}
+    for name, enum_cls in MENU_FILTERS.items():
+        value = (raw.get(name) or "").strip()
+        if not value:
+            continue
+        try:
+            filters[name] = enum_cls(value)
+        except ValueError:
+            continue                        # not a member: dropped, not queried
+    search = (raw.get("q") or "").strip()[:MAX_SEARCH_LENGTH]
+    if search:
+        filters["q"] = search
+    return filters
+
+
+def _search_filter(term: str):
+    """Match the term against the item's and its category's names and
+    descriptions, in **either language**: the canonical columns and the
+    translation rows (CUST-005), so a Nepali search finds Nepali text.
+
+    ``ilike`` with the term escaped -- ``%`` and ``_`` in a shopper's search
+    are literal characters, not wildcards they can use to widen the match."""
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    translated_item = (
+        sa.select(MenuItemTranslation.menu_item_id)
+        .where(MenuItemTranslation.menu_item_id == MenuItem.id,
+               sa.or_(MenuItemTranslation.name.ilike(pattern, escape="\\"),
+                      MenuItemTranslation.description.ilike(pattern, escape="\\")))
+        .correlate(MenuItem)
+    )
+    translated_category = (
+        sa.select(CategoryTranslation.category_id)
+        .where(CategoryTranslation.category_id == Category.id,
+               CategoryTranslation.name.ilike(pattern, escape="\\"))
+        .correlate(Category)
+    )
+    return sa.or_(
+        MenuItem.name.ilike(pattern, escape="\\"),
+        MenuItem.description.ilike(pattern, escape="\\"),
+        Category.name.ilike(pattern, escape="\\"),
+        sa.exists(translated_item),
+        sa.exists(translated_category),
+    )
+
+
+def list_public_menu_items(category_id: int | None = None, filters: dict | None = None) -> list[MenuItem]:
+    """The public menu, optionally narrowed by category and by the CUST-008
+    search and attribute filters. Always starts from ``public_menu_query``,
+    so no filter can widen what is public."""
     query = public_menu_query().options(*_WITH_TRANSLATIONS)
     if category_id is not None:
         query = query.filter(MenuItem.category_id == category_id)
+    for name, value in (filters or {}).items():
+        if name == "q":
+            query = query.filter(_search_filter(value))
+        elif name in MENU_FILTERS:
+            query = query.filter(getattr(MenuItem, name) == value)
     return query.order_by(*CATEGORY_ORDER, *ITEM_ORDER).all()
 
 
@@ -389,8 +467,8 @@ def set_availability(actor: User, item_id: int, available: bool, *, audit=None) 
     staff setting the same state at once produce one change and one audit
     row. The target state is explicit (not a toggle), so a repeated or
     duplicated request cannot flip it back."""
-    if actor.role not in (Role.STAFF, Role.ADMIN):
-        raise MenuItemError({"is_available": ["Only staff can change availability."]})
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize(actor, Permission.MENU_AVAILABILITY)
     changed = db.session.execute(
         sa.update(MenuItem)
         .where(MenuItem.id == item_id, MenuItem.is_available.is_(not available))
@@ -420,9 +498,11 @@ def parse_ingredient_names(raw: str) -> list[str]:
     return names
 
 
-def sync_menu_item_ingredients(item: MenuItem, names: list[str], *, audit=None) -> bool:
+def sync_menu_item_ingredients(item: MenuItem, names: list[str], *, actor: User | None = None, audit=None) -> bool:
     """Set item.ingredients to exactly ``names`` (find-or-create each
     Ingredient by normalized name). Returns True if the set changed."""
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.MENU_MANAGE)
     too_long = [n for n in names if len(n) > MAX_INGREDIENT_NAME_LENGTH]
     if too_long:
         raise MenuItemError(

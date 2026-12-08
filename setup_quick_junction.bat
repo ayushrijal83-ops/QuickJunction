@@ -1,6 +1,6 @@
 @echo off
 rem ==========================================================================
-rem  Quick Junction - Windows setup
+rem  TAVORA - Windows setup
 rem
 rem  BEFORE running this, install Python 3.11 (or 3.10) and MySQL Server 8.0
 rem  as described in docs\DATABASE_SETUP_GUIDE.md, sections 3 and 4.
@@ -12,12 +12,12 @@ rem  and runs a start-up smoke test. It does NOT start the application and it
 rem  never deletes data. Safe to run again.
 rem ==========================================================================
 setlocal EnableExtensions
-title Quick Junction - setup
+title TAVORA - setup
 pushd "%~dp0" || exit /b 1
 
 echo.
 echo ==========================================================
-echo   Welcome to Quick Junction setup
+echo   Welcome to TAVORA setup
 echo   Guide: docs\DATABASE_SETUP_GUIDE.md
 echo ==========================================================
 
@@ -77,7 +77,7 @@ if errorlevel 1 (
 )
 echo     [OK] Requirements installed
 echo     NOTE: the optional AI explanation packages (requirements-ai.txt) and the
-echo           models\ folder are not installed by this script. Quick Junction runs
+echo           models\ folder are not installed by this script. TAVORA runs
 echo           without them; the AI explanation then shows as unavailable.
 
 rem ---------------------------------------------------------------- database
@@ -87,7 +87,7 @@ if errorlevel 1 goto :fail
 
 echo.
 echo ==========================================================
-echo   Quick Junction is ready.
+echo   TAVORA is ready.
 echo.
 echo   Start it with:   .venv\Scripts\python run.py
 echo   Then open:       http://127.0.0.1:5000
@@ -97,7 +97,7 @@ set "RC=0"
 goto :end
 
 :not_project
-echo     [FAILED] Run this file from the Quick Junction folder (where run.py is).
+echo     [FAILED] Run this file from the TAVORA folder (where run.py is).
 goto :fail
 
 :no_python

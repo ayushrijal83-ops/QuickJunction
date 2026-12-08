@@ -71,6 +71,8 @@ from app.services import audit as audit_service
 from app.services.errors import ValidationError
 from app.services.installation import get_installation
 from app.utils.clock import db_now
+from app.services.access import authorize, authorize_actor, authorize_target
+from app.utils.permissions import Permission
 
 # The global roles that may hold an organization membership: the four
 # workforce roles (D-AUTH-01), extended from (ADMIN, STAFF) by AUTH-006.
@@ -126,9 +128,22 @@ def local_organization_and_branch() -> tuple[Organization, Branch]:
     return organization, branch
 
 
-def _require_actor(actor: User | None) -> None:
-    if actor is not None and (actor.role != Role.ADMIN or not actor.is_active):
-        raise OrganizationError({"actor": ["Only an active administrator can change organization membership."]})
+def _require_actor(actor: User | None, permission: Permission = Permission.ORGANIZATION_MEMBERS_MANAGE,
+                   target_user_id: int | None = None) -> None:
+    """AUTH-009/012: membership changes need organization.members.manage and
+    assignment changes branch.members.manage, from the resolved membership
+    context, and both obey the target rules R1-R3 and D-AUTH-09 for the
+    account whose membership is changed. ``actor=None`` is trusted system
+    code (``create-admin``, migrations) and is accepted only outside an HTTP
+    request."""
+    if actor is None:
+        authorize_actor(None, permission)
+        return
+    target = db.session.get(User, target_user_id) if target_user_id is not None else None
+    if target is None:
+        authorize_actor(actor, permission)
+    else:
+        authorize_target(actor, permission, target)
 
 
 def _audit(event: AuditEvent, actor: User | None, **metadata) -> AuditLog:
@@ -244,7 +259,7 @@ def enroll_new_account(user: User, organization: Organization, branch: Branch, *
 def add_member(user: User, *, actor: User | None = None) -> OrganizationMembership:
     """Make an existing staff or administrator account a member of this
     installation's organization. Adds no branch assignment."""
-    _require_actor(actor)
+    _require_actor(actor, target_user_id=user.id)
     organization, _ = local_organization_and_branch()
     entries: list[AuditLog] = []
     try:
@@ -265,7 +280,7 @@ def add_member(user: User, *, actor: User | None = None) -> OrganizationMembersh
 def assign_branch(membership: OrganizationMembership, branch: Branch, *,
                   actor: User | None = None) -> BranchAssignment:
     """Assign an active member to a branch of the same organization."""
-    _require_actor(actor)
+    _require_actor(actor, Permission.BRANCH_MEMBERS_MANAGE, target_user_id=membership.user_id)
     membership = _locked(OrganizationMembership, membership.id)
     entries: list[AuditLog] = []
     try:
@@ -287,7 +302,7 @@ def revoke_membership(membership: OrganizationMembership, *, actor: User | None 
     """Revoke a membership and, in the same transaction, every active
     assignment under it. Returns False (and writes nothing) if it was
     already revoked. Does not affect sign-in or permissions."""
-    _require_actor(actor)
+    _require_actor(actor, target_user_id=membership.user_id)
     membership = _locked(OrganizationMembership, membership.id)
     if membership.status == REVOKED:
         db.session.rollback()
@@ -316,7 +331,7 @@ def revoke_membership(membership: OrganizationMembership, *, actor: User | None 
 def reinstate_membership(membership: OrganizationMembership, *, actor: User | None = None) -> bool:
     """Make a revoked membership active again. Its assignments stay as they
     are. Returns False (and writes nothing) if it was already active."""
-    _require_actor(actor)
+    _require_actor(actor, target_user_id=membership.user_id)
     membership = _locked(OrganizationMembership, membership.id)
     if membership.status == ACTIVE:
         db.session.rollback()
@@ -334,7 +349,7 @@ def reinstate_membership(membership: OrganizationMembership, *, actor: User | No
 def revoke_assignment(assignment: BranchAssignment, *, actor: User | None = None) -> bool:
     """Revoke one branch assignment. Returns False (and writes nothing) if it
     was already revoked."""
-    _require_actor(actor)
+    _require_actor(actor, Permission.BRANCH_MEMBERS_MANAGE, target_user_id=assignment.membership.user_id)
     assignment = _locked(BranchAssignment, assignment.id)
     if assignment.status == REVOKED:
         db.session.rollback()
@@ -353,7 +368,7 @@ def revoke_assignment(assignment: BranchAssignment, *, actor: User | None = None
 def reinstate_assignment(assignment: BranchAssignment, *, actor: User | None = None) -> bool:
     """Make a revoked assignment active again -- only under an active
     membership. Returns False (and writes nothing) if it was already active."""
-    _require_actor(actor)
+    _require_actor(actor, Permission.BRANCH_MEMBERS_MANAGE, target_user_id=assignment.membership.user_id)
     # Membership first, then assignment: the same order revoke_membership locks in.
     membership = _locked(OrganizationMembership, assignment.membership_id)
     assignment = _locked(BranchAssignment, assignment.id)

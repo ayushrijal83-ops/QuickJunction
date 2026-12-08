@@ -1,4 +1,4 @@
-# Quick Junction -- local AI stack (Milestone 07).
+# TAVORA -- local AI stack (Milestone 07).
 #
 #   pip install -r requirements-ai.txt
 #

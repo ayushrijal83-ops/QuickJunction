@@ -1,0 +1,39 @@
+{#- ADMIN-017 / POS-014: the paging controls for any bounded list.
+
+    Takes a ``Page`` (app/utils/paging.py) and the endpoint to link to.
+    Every current filter is carried into both links, so paging never
+    silently drops the filter an admin chose -- the bug that makes a pager
+    worse than none.
+
+    Plain links, no JavaScript: these pages are read on a till, a phone and
+    a kitchen display, and a link works on all three.
+-#}
+{% macro pager(page, endpoint, extra={}) -%}
+  {%- if page.has_previous or page.has_next -%}
+  <nav class="qj-pager" aria-label="Pages">
+    {%- set params = {} -%}
+    {%- for key, value in (page.filters or {}).items() -%}
+      {%- if value %}{% set _ = params.update({key: value}) %}{% endif -%}
+    {%- endfor -%}
+    {%- for key, value in (extra or {}).items() -%}
+      {%- if value %}{% set _ = params.update({key: value}) %}{% endif -%}
+    {%- endfor -%}
+    {% if page.has_previous %}
+      <a class="btn btn-outline-secondary btn-sm"
+         href="{{ url_for(endpoint, page=page.page - 1, **params) }}">&larr; Previous</a>
+    {% else %}
+      <span class="btn btn-outline-secondary btn-sm disabled" aria-disabled="true">&larr; Previous</span>
+    {% endif %}
+    <span class="qj-pager__state text-secondary">
+      {% if page.rows %}Showing {{ page.first_index }}&ndash;{{ page.last_index }}{% else %}No rows{% endif %}
+      &middot; page {{ page.page }}
+    </span>
+    {% if page.has_next %}
+      <a class="btn btn-outline-secondary btn-sm"
+         href="{{ url_for(endpoint, page=page.page + 1, **params) }}">Next &rarr;</a>
+    {% else %}
+      <span class="btn btn-outline-secondary btn-sm disabled" aria-disabled="true">Next &rarr;</span>
+    {% endif %}
+  </nav>
+  {%- endif -%}
+{%- endmacro %}

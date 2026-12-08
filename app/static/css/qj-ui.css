@@ -1,0 +1,2237 @@
+/* =============================================================================
+   TAVORA DESIGN SYSTEM  ·  qj-ui.css
+   =============================================================================
+
+   The redesign's single source of truth for tokens and components. Loaded
+   LAST in all three shells (operations, neutral, customer site), so it is
+   the authority wherever it speaks; app.css and site.css keep their layout
+   and page-specific rules underneath.
+
+   DESIGN DIRECTION (owner-approved)
+   ---------------------------------
+   Premium minimalism is the foundation: clean surfaces, precise spacing,
+   strong typography, restrained shadows. Three other treatments add depth,
+   each confined to where it earns its place:
+
+     · GLASS  — floating and overlaying things only: navigation bars,
+                modals, dropdowns, popovers, toasts, sticky toolbars.
+                Never behind body copy, a data table or a form.
+     · CLAY   — tactile, high-intent controls: primary actions, POS keys,
+                empty-state surfaces, touch targets.
+     · NEU    — small control clusters that benefit from feeling physical:
+                segmented filters, toggles, quantity steppers.
+
+   Rule of thumb: a surface may carry AT MOST ONE of the three. A glass
+   card with clay buttons inside it is correct; a glass-clay card is not.
+
+   CONTRAST
+   --------
+   Every text/background pair below is chosen for WCAG AA at its size.
+   Glass surfaces carry an opaque colour floor under the blur so text stays
+   legible when `backdrop-filter` is unsupported or disabled.
+
+   SECTIONS
+   --------
+     1  Tokens — scales shared by every shell
+     2  Tokens — operations light / dark
+     3  Tokens — customer site dark / light
+     4  Base and typography
+     5  Surfaces: flat, raised, glass, clay, neu
+     6  Buttons — the complete system
+     7  Forms
+     8  Tables
+     9  Cards, KPI, stats
+    10  Badges, chips, pills
+    11  Navigation: sidebar, topbar, tabs, breadcrumbs, pagination
+    12  Overlays: modal, dropdown, popover, toast, drawer
+    13  Data display: charts, progress, skeletons, empty states
+    14  POS and kitchen
+    15  Motion
+    16  Accessibility and reduced motion
+    17  Responsive
+    18  Print
+============================================================================= */
+
+
+/* =============================================================================
+   1 · TOKENS — scales shared by every shell
+   ========================================================================== */
+
+:root {
+  /* A sentinel so tooling can tell this sheet has actually been applied.
+     The responsive harness measures a framed page right after swapping
+     the stylesheet hrefs, and a `load` event on a <link> does not
+     guarantee the sheet is in effect yet; reading this token does. It is
+     defined nowhere else, costs nothing, and is never consumed. */
+  --qj-design-system: "qj-ui";
+
+  /* --- Spacing: a 4px base, named by step ------------------------------- */
+  --qj-s0: 0;
+  --qj-s1: .25rem;   /*  4 */
+  --qj-s2: .5rem;    /*  8 */
+  --qj-s3: .75rem;   /* 12 */
+  --qj-s4: 1rem;     /* 16 */
+  --qj-s5: 1.5rem;   /* 24 */
+  --qj-s6: 2rem;     /* 32 */
+  --qj-s7: 3rem;     /* 48 */
+  --qj-s8: 4rem;     /* 64 */
+  --qj-s9: 6rem;     /* 96 */
+
+  /* --- Radius ----------------------------------------------------------- */
+  --qj-r-xs: .375rem;
+  --qj-r-sm: .625rem;
+  --qj-r-md: .875rem;
+  --qj-r-lg: 1.125rem;
+  --qj-r-xl: 1.5rem;
+  --qj-r-2xl: 2rem;
+  --qj-r-pill: 999px;
+
+  /* --- Type scale ------------------------------------------------------- */
+  --qj-t-2xs: .6875rem;
+  --qj-t-xs: .75rem;
+  --qj-t-sm: .8125rem;
+  --qj-t-base: .9375rem;
+  --qj-t-md: 1rem;
+  --qj-t-lg: 1.125rem;
+  --qj-t-xl: 1.3125rem;
+  --qj-t-2xl: clamp(1.5rem, 1.25rem + .8vw, 1.875rem);
+  --qj-t-3xl: clamp(1.875rem, 1.4rem + 1.6vw, 2.5rem);
+  --qj-t-4xl: clamp(2.25rem, 1.5rem + 2.6vw, 3.25rem);
+
+  --qj-lh-tight: 1.15;
+  --qj-lh-snug: 1.35;
+  --qj-lh-base: 1.6;
+  --qj-lh-loose: 1.75;
+
+  --qj-w-regular: 400;
+  --qj-w-medium: 500;
+  --qj-w-semi: 600;
+  --qj-w-bold: 700;
+
+  --qj-track-tight: -.015em;
+  --qj-track-caps: .085em;
+
+  /* --- Component sizing -------------------------------------------------- */
+  --qj-ctl-sm: 2rem;
+  --qj-ctl-md: 2.5rem;
+  --qj-ctl-lg: 3rem;
+  --qj-ctl-touch: 3.25rem;     /* POS / kitchen minimum */
+  --qj-icon-sm: 1rem;
+  --qj-icon-md: 1.125rem;
+  --qj-icon-lg: 1.375rem;
+  --qj-tap-min: 44px;          /* WCAG target size */
+
+  /* --- Layout ------------------------------------------------------------ */
+  --qj-shell-max: 1680px;
+  --qj-read-max: 68ch;
+  --qj-topbar-h: 4rem;
+  --qj-gutter: 1rem;
+
+  /* --- Motion ------------------------------------------------------------ */
+  --qj-dur-1: 90ms;
+  --qj-dur-2: 150ms;
+  --qj-dur-3: 240ms;
+  --qj-dur-4: 400ms;
+  --qj-ease: cubic-bezier(.2, .7, .2, 1);
+  --qj-ease-out: cubic-bezier(.16, 1, .3, 1);
+  --qj-ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+
+  /* --- Blur -------------------------------------------------------------- */
+  --qj-blur-sm: 8px;
+  --qj-blur: 16px;
+  --qj-blur-lg: 28px;
+}
+
+
+/* =============================================================================
+   2 · TOKENS — operations shell (light default, dark variant)
+   ========================================================================== */
+
+:root,
+[data-bs-theme="light"] {
+  /* Neutral ramp: warm-tinted greys, so the UI never reads as cold blue. */
+  --qj-n0:  #ffffff;
+  --qj-n25: #fbfaf8;
+  --qj-n50: #f6f4f0;
+  --qj-n100:#efece6;
+  --qj-n200:#e3dfd7;
+  --qj-n300:#cfc9bf;
+  --qj-n400:#a8a096;
+  --qj-n500:#7d7469;
+  --qj-n600:#5c544b;
+  --qj-n700:#423c35;
+  --qj-n800:#2a2520;
+  --qj-n900:#1a1612;
+
+  --qj-bg: var(--qj-n50);
+  --qj-bg-2: var(--qj-n100);
+  --qj-surface: var(--qj-n0);
+  --qj-surface-2: var(--qj-n25);
+  --qj-surface-3: var(--qj-n100);
+  --qj-surface-sunken: var(--qj-n100);
+
+  --qj-ink: var(--qj-n900);
+  --qj-ink-2: var(--qj-n700);
+  /* Not --qj-n500 (#7d7469): measured 4.18:1 on the card surface and
+     4.40:1 on a table row, against the 4.5 that body text needs. This is
+     the same hue two steps darker -- 4.95 / 5.21 / 5.43 on card, row and
+     white -- so every `.text-secondary`, `.qj-eyebrow`, `th` and help
+     string in the operations light theme clears AA. The ramp itself is
+     left alone because borders and the select chevron also use n500. */
+  --qj-muted: #6f6960;
+  --qj-faint: var(--qj-n400);
+
+  --qj-line: rgba(26, 22, 18, .09);
+  --qj-line-strong: rgba(26, 22, 18, .16);
+  --qj-line-brand: rgba(var(--qj-brand-rgb), .32);
+
+  /* Brand: terracotta. AA on white at body size. */
+  --qj-brand: #b4462b;
+  --qj-brand-rgb: 180, 70, 43;
+  --qj-brand-hover: #9c3b23;
+  --qj-brand-active: #86321d;
+  --qj-brand-soft: #fbeae4;
+  --qj-brand-softer: #fdf4f1;
+  --qj-on-brand: #ffffff;
+
+  /* Accent: deep teal — the counterweight that stops the UI reading as
+     one warm note. Used for information, links in data, focus accents. */
+  --qj-accent: #1f6f6b;
+  --qj-accent-rgb: 31, 111, 107;
+  --qj-accent-soft: #e3f1f0;
+  --qj-on-accent: #ffffff;
+
+  --qj-gold: #a9761c;
+  --qj-gold-soft: #fbf0d9;
+  --qj-success: #2f6f4e;
+  --qj-success-rgb: 47, 111, 78;
+  --qj-success-soft: #e4f2ea;
+  --qj-warning: #96610c;
+  --qj-warning-rgb: 150, 97, 12;
+  --qj-warning-soft: #fcf0da;
+  --qj-danger: #a8271c;
+  --qj-danger-rgb: 168, 39, 28;
+  --qj-danger-soft: #fbe8e6;
+  --qj-info: #1f6f6b;
+  --qj-info-rgb: 31, 111, 107;
+  --qj-info-soft: #e3f1f0;
+
+  /* Elevation: five steps. 1-2 for resting surfaces, 3-5 for things that
+     float. Each pairs a tight contact shadow with a wide ambient one. */
+  --qj-e1: 0 1px 1px rgba(26, 22, 18, .04), 0 1px 3px rgba(26, 22, 18, .05);
+  --qj-e2: 0 1px 2px rgba(26, 22, 18, .05), 0 4px 10px rgba(26, 22, 18, .06);
+  --qj-e3: 0 2px 4px rgba(26, 22, 18, .05), 0 10px 24px rgba(26, 22, 18, .08);
+  --qj-e4: 0 4px 8px rgba(26, 22, 18, .06), 0 20px 44px rgba(26, 22, 18, .11);
+  --qj-e5: 0 8px 16px rgba(26, 22, 18, .08), 0 36px 80px rgba(26, 22, 18, .16);
+
+  /* Glass */
+  --qj-glass-bg: rgba(255, 255, 255, .72);
+  --qj-glass-bg-strong: rgba(255, 255, 255, .88);
+  --qj-glass-line: rgba(255, 255, 255, .7);
+  --qj-glass-ring: rgba(26, 22, 18, .07);
+
+  /* Clay: a light top edge, a coloured underside, and an inner lip. */
+  --qj-clay-light: rgba(255, 255, 255, .9);
+  --qj-clay-dark: rgba(26, 22, 18, .13);
+
+  /* Neumorphic: paired highlight and shadow off the same surface. */
+  --qj-neu-bg: var(--qj-n50);
+  --qj-neu-hi: rgba(255, 255, 255, .95);
+  --qj-neu-lo: rgba(26, 22, 18, .11);
+
+  --qj-focus: rgba(var(--qj-accent-rgb), .45);
+  --qj-overlay: rgba(26, 22, 18, .5);
+}
+
+[data-bs-theme="dark"] {
+  --qj-n0:  #0e0c0b;
+  --qj-n25: #141110;
+  --qj-n50: #1a1614;
+  --qj-n100:#221d1a;
+  --qj-n200:#2c2622;
+  --qj-n300:#3a332d;
+  --qj-n400:#564d45;
+  --qj-n500:#8a8074;
+  --qj-n600:#aea396;
+  --qj-n700:#cdc3b6;
+  --qj-n800:#e7ded2;
+  --qj-n900:#f6f0e7;
+
+  --qj-bg: var(--qj-n0);
+  --qj-bg-2: var(--qj-n25);
+  --qj-surface: var(--qj-n50);
+  --qj-surface-2: var(--qj-n100);
+  --qj-surface-3: var(--qj-n200);
+  --qj-surface-sunken: #0a0908;
+
+  --qj-ink: var(--qj-n900);
+  --qj-ink-2: var(--qj-n700);
+  --qj-muted: var(--qj-n600);
+  --qj-faint: var(--qj-n500);
+
+  --qj-line: rgba(246, 240, 231, .10);
+  --qj-line-strong: rgba(246, 240, 231, .18);
+
+  --qj-brand: #e78260;
+  --qj-brand-rgb: 231, 130, 96;
+  --qj-brand-hover: #f0967a;
+  --qj-brand-active: #f7ab93;
+  --qj-brand-soft: #3a211a;
+  --qj-brand-softer: #2a1812;
+  --qj-on-brand: #2a1008;
+
+  --qj-accent: #5fc3bc;
+  --qj-accent-rgb: 95, 195, 188;
+  --qj-accent-soft: #11302e;
+  --qj-on-accent: #04201e;
+
+  --qj-gold: #dcae5c;
+  --qj-gold-soft: #322510;
+  --qj-success: #6cc496;
+  --qj-success-rgb: 108, 196, 150;
+  --qj-success-soft: #142e22;
+  --qj-warning: #e0ad5c;
+  --qj-warning-rgb: 224, 173, 92;
+  --qj-warning-soft: #322510;
+  --qj-danger: #f08273;
+  --qj-danger-rgb: 240, 130, 115;
+  --qj-danger-soft: #3a1b18;
+  --qj-info: #5fc3bc;
+  --qj-info-rgb: 95, 195, 188;
+  --qj-info-soft: #11302e;
+
+  --qj-e1: 0 1px 2px rgba(0, 0, 0, .5);
+  --qj-e2: 0 2px 6px rgba(0, 0, 0, .55);
+  --qj-e3: 0 6px 18px rgba(0, 0, 0, .6);
+  --qj-e4: 0 14px 38px rgba(0, 0, 0, .66);
+  --qj-e5: 0 28px 72px rgba(0, 0, 0, .74);
+
+  --qj-glass-bg: rgba(28, 24, 21, .66);
+  --qj-glass-bg-strong: rgba(28, 24, 21, .9);
+  --qj-glass-line: rgba(246, 240, 231, .1);
+  --qj-glass-ring: rgba(0, 0, 0, .5);
+
+  --qj-clay-light: rgba(255, 255, 255, .07);
+  --qj-clay-dark: rgba(0, 0, 0, .6);
+
+  --qj-neu-bg: var(--qj-n50);
+  --qj-neu-hi: rgba(255, 255, 255, .05);
+  --qj-neu-lo: rgba(0, 0, 0, .62);
+
+  --qj-focus: rgba(var(--qj-accent-rgb), .55);
+  --qj-overlay: rgba(0, 0, 0, .66);
+}
+
+
+/* =============================================================================
+   3 · TOKENS — customer site (Obsidian + Champagne, now with a light twin)
+   ==========================================================================
+   The customer shell was dark-only. The redesign gives it both themes: the
+   dark one keeps the approved Obsidian + Champagne identity, the light one
+   is its daylight counterpart — warm ivory paper, the same champagne gold
+   darkened to hold AA on it. */
+
+/* data-bs-theme lives on <html>, so the site tokens are selected through
+   the root, not off the body. Written the other way round first, which left
+   the customer light theme inert -- caught in the browser, not the source. */
+body.qj-site,
+[data-bs-theme="dark"] body.qj-site {
+  --qj-obsidian: #0f0f0f;
+  --qj-obsidian-2: #181818;
+  --qj-obsidian-3: #212121;
+  --qj-champagne: #e6c98a;
+  --qj-champagne-hi: #efd8a8;
+  --qj-ivory: #f5f2ea;
+  --qj-stone: #a7a29a;
+
+  --qj-bg: var(--qj-obsidian);
+  --qj-bg-2: var(--qj-obsidian-2);
+  --qj-surface: var(--qj-obsidian-2);
+  --qj-surface-2: var(--qj-obsidian-3);
+  --qj-surface-3: #2a2a2a;
+  --qj-surface-sunken: #0a0a0a;
+
+  --qj-ink: var(--qj-ivory);
+  --qj-ink-2: #ded9cf;
+  --qj-muted: var(--qj-stone);
+  --qj-faint: #7d7871;
+
+  --qj-line: rgba(245, 242, 234, .09);
+  --qj-line-strong: rgba(245, 242, 234, .18);
+
+  --qj-brand: var(--qj-champagne);
+  --qj-brand-rgb: 230, 201, 138;
+  --qj-brand-hover: var(--qj-champagne-hi);
+  --qj-brand-active: #f6e4bd;
+  --qj-brand-soft: rgba(230, 201, 138, .13);
+  --qj-brand-softer: rgba(230, 201, 138, .07);
+  --qj-on-brand: var(--qj-obsidian);
+
+  --qj-accent: #c96f4a;
+  --qj-accent-rgb: 201, 111, 74;
+  --qj-accent-soft: rgba(201, 111, 74, .15);
+  --qj-on-accent: #0f0f0f;
+
+  --qj-gold: var(--qj-champagne);
+  --qj-gold-soft: rgba(230, 201, 138, .12);
+  --qj-success: #8fc9a3;
+  --qj-success-rgb: 143, 201, 163;
+  --qj-success-soft: rgba(143, 201, 163, .14);
+  --qj-warning: #e0ad5c;
+  --qj-warning-rgb: 224, 173, 92;
+  --qj-warning-soft: rgba(224, 173, 92, .14);
+  --qj-danger: #f08a7e;
+  --qj-danger-rgb: 240, 138, 126;
+  --qj-danger-soft: rgba(240, 138, 126, .14);
+  --qj-info: #8fb8c9;
+  --qj-info-rgb: 143, 184, 201;
+  --qj-info-soft: rgba(143, 184, 201, .14);
+
+  --qj-e1: 0 1px 2px rgba(0, 0, 0, .5);
+  --qj-e2: 0 2px 8px rgba(0, 0, 0, .5);
+  --qj-e3: 0 8px 24px rgba(0, 0, 0, .55);
+  --qj-e4: 0 16px 44px rgba(0, 0, 0, .6);
+  --qj-e5: 0 32px 84px rgba(0, 0, 0, .7);
+
+  --qj-glass-bg: rgba(18, 18, 18, .66);
+  --qj-glass-bg-strong: rgba(18, 18, 18, .9);
+  --qj-glass-line: rgba(245, 242, 234, .1);
+  --qj-glass-ring: rgba(0, 0, 0, .55);
+
+  --qj-clay-light: rgba(255, 255, 255, .06);
+  --qj-clay-dark: rgba(0, 0, 0, .62);
+  --qj-neu-bg: var(--qj-obsidian-2);
+  --qj-neu-hi: rgba(255, 255, 255, .045);
+  --qj-neu-lo: rgba(0, 0, 0, .6);
+
+  --qj-focus: rgba(230, 201, 138, .5);
+  --qj-overlay: rgba(15, 15, 15, .72);
+  --qj-scrim: 15, 15, 15;   /* triplet: site.css builds the hero scrim from it */
+}
+
+[data-bs-theme="light"] body.qj-site {
+  --qj-bg: #faf7f0;
+  --qj-bg-2: #f2ede2;
+  --qj-surface: #ffffff;
+  --qj-surface-2: #fbf8f1;
+  --qj-surface-3: #f2ede2;
+  --qj-surface-sunken: #f2ede2;
+
+  --qj-ink: #16150f;
+  --qj-ink-2: #3a362c;
+  --qj-muted: #6e675a;
+  --qj-faint: #938b7c;
+
+  --qj-line: rgba(22, 21, 15, .1);
+  --qj-line-strong: rgba(22, 21, 15, .18);
+
+  /* Champagne darkened to #7a5a18: 5.1:1 on the ivory paper — AA. */
+  --qj-brand: #7a5a18;
+  --qj-brand-rgb: 122, 90, 24;
+  --qj-brand-hover: #644a13;
+  --qj-brand-active: #4f3a0e;
+  --qj-brand-soft: #f6ecd6;
+  --qj-brand-softer: #fbf5e7;
+  --qj-on-brand: #fffdf7;
+
+  --qj-accent: #a9502c;
+  --qj-accent-rgb: 169, 80, 44;
+  --qj-accent-soft: #fbeae2;
+  --qj-on-accent: #fffdf7;
+
+  --qj-gold: #7a5a18;
+  --qj-gold-soft: #f6ecd6;
+  --qj-success: #2f6f4e;
+  --qj-success-rgb: 47, 111, 78;
+  --qj-success-soft: #e4f2ea;
+  --qj-warning: #8a5a0c;
+  --qj-warning-rgb: 138, 90, 12;
+  --qj-warning-soft: #fbf0da;
+  --qj-danger: #a8271c;
+  --qj-danger-rgb: 168, 39, 28;
+  --qj-danger-soft: #fbe8e6;
+  --qj-info: #1f6f6b;
+  --qj-info-rgb: 31, 111, 107;
+  --qj-info-soft: #e3f1f0;
+
+  --qj-e1: 0 1px 1px rgba(22, 21, 15, .04), 0 1px 3px rgba(22, 21, 15, .05);
+  --qj-e2: 0 1px 2px rgba(22, 21, 15, .05), 0 4px 10px rgba(22, 21, 15, .06);
+  --qj-e3: 0 2px 4px rgba(22, 21, 15, .05), 0 10px 24px rgba(22, 21, 15, .09);
+  --qj-e4: 0 4px 8px rgba(22, 21, 15, .06), 0 20px 44px rgba(22, 21, 15, .12);
+  --qj-e5: 0 8px 16px rgba(22, 21, 15, .08), 0 36px 80px rgba(22, 21, 15, .17);
+
+  --qj-glass-bg: rgba(255, 253, 247, .74);
+  --qj-glass-bg-strong: rgba(255, 253, 247, .9);
+  --qj-glass-line: rgba(255, 255, 255, .8);
+  --qj-glass-ring: rgba(22, 21, 15, .08);
+
+  --qj-clay-light: rgba(255, 255, 255, .92);
+  --qj-clay-dark: rgba(22, 21, 15, .14);
+  --qj-neu-bg: #f2ede2;
+  --qj-neu-hi: rgba(255, 255, 255, .95);
+  --qj-neu-lo: rgba(22, 21, 15, .12);
+
+  --qj-focus: rgba(169, 80, 44, .42);
+  --qj-overlay: rgba(22, 21, 15, .45);
+  /* The hero veil stays dark in the light theme too: hero type is ivory
+     over a photograph, and a pale scrim would strand it. */
+  --qj-scrim: 26, 22, 16;
+}
+
+/* Bootstrap follows our tokens in every shell and theme, so utility classes
+   and vendor components inherit the redesign instead of fighting it. */
+:root,
+[data-bs-theme="light"],
+[data-bs-theme="dark"],
+body.qj-site,
+[data-bs-theme="light"] body.qj-site {
+  --bs-body-bg: var(--qj-bg);
+  --bs-body-color: var(--qj-ink);
+  --bs-emphasis-color: var(--qj-ink);
+  --bs-secondary-color: var(--qj-muted);
+  --bs-tertiary-color: var(--qj-faint);
+  --bs-body-bg-rgb: 0, 0, 0;
+  --bs-border-color: var(--qj-line);
+  --bs-border-color-translucent: var(--qj-line);
+  --bs-primary: var(--qj-brand);
+  --bs-primary-rgb: var(--qj-brand-rgb);
+  --bs-link-color: var(--qj-brand);
+  --bs-link-color-rgb: var(--qj-brand-rgb);
+  --bs-link-hover-color: var(--qj-brand-hover);
+  --bs-focus-ring-color: var(--qj-focus);
+  --bs-primary-bg-subtle: var(--qj-brand-soft);
+  --bs-primary-text-emphasis: var(--qj-brand);
+  --bs-secondary-bg: var(--qj-surface-2);
+  --bs-tertiary-bg: var(--qj-surface-3);
+  --bs-danger: var(--qj-danger);
+  --bs-danger-rgb: var(--qj-danger-rgb);
+  --bs-success: var(--qj-success);
+  --bs-success-rgb: var(--qj-success-rgb);
+  --bs-warning: var(--qj-warning);
+  --bs-warning-rgb: var(--qj-warning-rgb);
+  --bs-info: var(--qj-info);
+  --bs-info-rgb: var(--qj-info-rgb);
+  --bs-border-radius: var(--qj-r-md);
+  --bs-border-radius-sm: var(--qj-r-sm);
+  --bs-border-radius-lg: var(--qj-r-lg);
+  --bs-border-radius-xl: var(--qj-r-xl);
+}
+
+
+/* =============================================================================
+   4 · BASE AND TYPOGRAPHY
+   ========================================================================== */
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  background: var(--qj-bg);
+  color: var(--qj-ink);
+  font-size: var(--qj-t-md);
+  line-height: var(--qj-lh-base);
+  letter-spacing: -.005em;
+  font-synthesis-weight: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A quiet field of light behind the operations shell: two very wide, very
+   low-opacity brand washes. It stops large pages reading as a flat slab
+   without putting anything in front of content. */
+body:not(.qj-site)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 40rem at 12% -10%, rgba(var(--qj-brand-rgb), .07), transparent 60%),
+    radial-gradient(52rem 36rem at 92% 4%, rgba(var(--qj-accent-rgb), .06), transparent 62%);
+}
+
+h1, .qj-h1 { font-size: var(--qj-t-3xl); line-height: var(--qj-lh-tight); letter-spacing: var(--qj-track-tight); font-weight: var(--qj-w-semi); }
+h2, .qj-h2 { font-size: var(--qj-t-2xl); line-height: var(--qj-lh-tight); letter-spacing: var(--qj-track-tight); font-weight: var(--qj-w-semi); }
+h3, .qj-h3 { font-size: var(--qj-t-xl); line-height: var(--qj-lh-snug); font-weight: var(--qj-w-semi); }
+h4, .qj-h4 { font-size: var(--qj-t-lg); line-height: var(--qj-lh-snug); font-weight: var(--qj-w-semi); }
+h5, h6 { font-size: var(--qj-t-md); line-height: var(--qj-lh-snug); font-weight: var(--qj-w-semi); }
+
+.qj-eyebrow {
+  font-size: var(--qj-t-2xs);
+  font-weight: var(--qj-w-bold);
+  letter-spacing: var(--qj-track-caps);
+  text-transform: uppercase;
+  color: var(--qj-muted);
+}
+
+.qj-lead { font-size: var(--qj-t-lg); line-height: var(--qj-lh-base); color: var(--qj-ink-2); max-width: var(--qj-read-max); }
+.qj-sub { font-size: var(--qj-t-base); color: var(--qj-muted); max-width: var(--qj-read-max); }
+.qj-label { font-size: var(--qj-t-xs); font-weight: var(--qj-w-semi); letter-spacing: .04em; text-transform: uppercase; color: var(--qj-muted); }
+
+/* Data typography. Money, counts and times are read by eye in columns, so
+   they get tabular figures and never wrap mid-value. */
+.qj-num, .qj-price, .qj-money, td.qj-num, .table .qj-price {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv01" 1;
+  white-space: nowrap;
+  letter-spacing: -.01em;
+}
+.qj-num--lg { font-size: var(--qj-t-2xl); font-weight: var(--qj-w-semi); line-height: var(--qj-lh-tight); }
+.qj-num--pos { color: var(--qj-success); }
+.qj-num--neg { color: var(--qj-danger); }
+.qj-mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; font-size: .9em; letter-spacing: -.01em; }
+
+.text-secondary, .text-muted { color: var(--qj-muted) !important; }
+hr { border-color: var(--qj-line); opacity: 1; }
+
+a { color: var(--qj-brand); text-underline-offset: .18em; text-decoration-thickness: from-font; }
+a:hover { color: var(--qj-brand-hover); }
+
+::selection { background: rgba(var(--qj-brand-rgb), .25); }
+
+/* Page head — one contract replacing the per-page headings the audit found. */
+.qj-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--qj-s4);
+  margin-bottom: var(--qj-s5);
+  padding-bottom: var(--qj-s4);
+  border-bottom: 1px solid var(--qj-line);
+}
+.qj-page-head__text { min-width: 0; }
+.qj-page-head h1, .qj-page-head .qj-h1 { margin: 0; }
+.qj-page-head__sub { margin: var(--qj-s2) 0 0; color: var(--qj-muted); font-size: var(--qj-t-base); max-width: var(--qj-read-max); }
+.qj-page-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--qj-s2); }
+/* `.qj-page-header` is the heading 29 templates already use. Rather than
+   rewrite 29 files, the class adopts the new page-head design here, so
+   every one of those pages gets the redesign consistently and a page that
+   is later converted to the `page_head` macro looks identical either way.
+   The macro is the forward-looking form; this is the bridge. */
+.qj-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--qj-s4);
+  margin-bottom: var(--qj-s5);
+  padding-bottom: var(--qj-s4);
+  border-bottom: 1px solid var(--qj-line);
+}
+.qj-page-header > div:first-child { min-width: 0; }
+.qj-page-header h1 { margin-bottom: 0; font-size: var(--qj-t-3xl); line-height: var(--qj-lh-tight); letter-spacing: var(--qj-track-tight); }
+.qj-page-header .qj-eyebrow { margin-bottom: var(--qj-s1); }
+.qj-page-header p { max-width: var(--qj-read-max); margin-top: var(--qj-s2); color: var(--qj-muted); font-size: var(--qj-t-base); }
+/* The trailing element of the header is its action cluster. */
+.qj-page-header > :last-child:not(:first-child) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--qj-s2); }
+
+.qj-section-title { font-size: var(--qj-t-lg); font-weight: var(--qj-w-semi); margin: 0; display: flex; align-items: center; gap: var(--qj-s2); }
+.qj-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--qj-s3); margin-bottom: var(--qj-s3); }
+
+.qj-section { margin-block: var(--qj-s6); }
+.qj-section__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--qj-s3); margin-bottom: var(--qj-s3); }
+
+
+/* =============================================================================
+   5 · SURFACES — flat, raised, glass, clay, neu
+   ==========================================================================
+   One surface carries at most one treatment. These are the only five. */
+
+.qj-surface {
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line);
+  border-radius: var(--qj-r-lg);
+}
+.qj-surface--sunken { background: var(--qj-surface-sunken); border-color: transparent; }
+.qj-raise-1 { box-shadow: var(--qj-e1); }
+.qj-raise-2 { box-shadow: var(--qj-e2); }
+.qj-raise-3 { box-shadow: var(--qj-e3); }
+.qj-raise-4 { box-shadow: var(--qj-e4); }
+.qj-raise-5 { box-shadow: var(--qj-e5); }
+
+/* --- Glass -----------------------------------------------------------------
+   Overlays and floating chrome only. The opaque floor is the colour the
+   surface falls back to when backdrop-filter is unavailable, so text never
+   loses its background. */
+.qj-glass {
+  position: relative;
+  background: var(--qj-glass-bg);
+  border: 1px solid var(--qj-glass-line);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e3), inset 0 1px 0 var(--qj-glass-line);
+}
+.qj-glass--strong { background: var(--qj-glass-bg-strong); }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .qj-glass {
+    -webkit-backdrop-filter: blur(var(--qj-blur)) saturate(165%);
+    backdrop-filter: blur(var(--qj-blur)) saturate(165%);
+  }
+  .qj-glass--lg { -webkit-backdrop-filter: blur(var(--qj-blur-lg)) saturate(170%); backdrop-filter: blur(var(--qj-blur-lg)) saturate(170%); }
+}
+/* A one-pixel sheen along the top edge — what sells glass as a pane rather
+   than a translucent rectangle. */
+.qj-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--qj-glass-line) 18%, var(--qj-glass-line) 82%, transparent);
+  pointer-events: none;
+}
+
+/* --- Clay ------------------------------------------------------------------
+   Soft, raised, tactile. A light top-inner edge, a dark bottom-inner edge
+   and a diffuse drop shadow of the same family. */
+.qj-clay {
+  background: var(--qj-surface);
+  border: 1px solid transparent;
+  border-radius: var(--qj-r-xl);
+  box-shadow:
+    inset 0 2px 1px var(--qj-clay-light),
+    inset 0 -3px 2px var(--qj-clay-dark),
+    0 6px 14px -4px var(--qj-clay-dark),
+    0 14px 30px -10px var(--qj-clay-dark);
+}
+.qj-clay--brand {
+  background: linear-gradient(180deg, var(--qj-brand-hover), var(--qj-brand));
+  color: var(--qj-on-brand);
+}
+.qj-clay--soft { background: var(--qj-brand-soft); }
+
+/* --- Neumorphic ------------------------------------------------------------
+   Extruded from, or pressed into, the surrounding surface. Reserved for
+   small control clusters; never for anything holding body copy. */
+.qj-neu {
+  background: var(--qj-neu-bg);
+  border: 1px solid transparent;
+  border-radius: var(--qj-r-lg);
+  box-shadow: -4px -4px 10px var(--qj-neu-hi), 5px 5px 12px var(--qj-neu-lo);
+}
+.qj-neu--inset {
+  background: var(--qj-neu-bg);
+  box-shadow: inset -3px -3px 8px var(--qj-neu-hi), inset 4px 4px 9px var(--qj-neu-lo);
+}
+.qj-neu--flat { box-shadow: -2px -2px 6px var(--qj-neu-hi), 3px 3px 7px var(--qj-neu-lo); }
+
+
+/* =============================================================================
+   6 · BUTTONS — the complete system
+   ==========================================================================
+   `.qj-btn` is the base. A variant sets colour and treatment; a size class
+   sets geometry. Bootstrap's `.btn-*` names are mapped onto the same
+   variants further down, so existing templates are restyled without being
+   rewritten. Every variant supports default / hover / active / focus-visible
+   / disabled, and `[data-loading]` where a form submits. */
+
+.qj-btn,
+.btn {
+  --qj-btn-h: var(--qj-ctl-md);
+  --qj-btn-px: var(--qj-s4);
+  --qj-btn-fs: var(--qj-t-base);
+  --qj-btn-radius: var(--qj-r-md);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--qj-s2);
+  min-height: var(--qj-btn-h);
+  padding: 0 var(--qj-btn-px);
+  border: 1px solid transparent;
+  border-radius: var(--qj-btn-radius);
+  font-family: inherit;
+  font-size: var(--qj-btn-fs);
+  font-weight: var(--qj-w-semi);
+  line-height: 1;
+  letter-spacing: -.005em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--qj-dur-2) var(--qj-ease),
+    border-color var(--qj-dur-2) var(--qj-ease),
+    color var(--qj-dur-2) var(--qj-ease),
+    box-shadow var(--qj-dur-2) var(--qj-ease),
+    transform var(--qj-dur-1) var(--qj-ease);
+}
+.qj-btn:active, .btn:active { transform: translateY(1px); }
+.qj-btn:focus-visible, .btn:focus-visible {
+  outline: 2px solid var(--qj-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--qj-focus);
+}
+.qj-btn:disabled, .qj-btn.disabled, .btn:disabled, .btn.disabled {
+  opacity: .5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+.qj-btn > i, .btn > i { font-size: var(--qj-icon-md); line-height: 0; }
+
+/* --- Sizes ------------------------------------------------------------- */
+.qj-btn--sm, .btn-sm { --qj-btn-h: var(--qj-ctl-sm); --qj-btn-px: var(--qj-s3); --qj-btn-fs: var(--qj-t-sm); --qj-btn-radius: var(--qj-r-sm); }
+.qj-btn--lg, .btn-lg { --qj-btn-h: var(--qj-ctl-lg); --qj-btn-px: var(--qj-s5); --qj-btn-fs: var(--qj-t-md); --qj-btn-radius: var(--qj-r-lg); }
+.qj-btn--touch { --qj-btn-h: var(--qj-ctl-touch); --qj-btn-px: var(--qj-s5); --qj-btn-fs: var(--qj-t-lg); --qj-btn-radius: var(--qj-r-lg); }
+.qj-btn--block { width: 100%; }
+
+/* --- 1 Primary solid ---------------------------------------------------- */
+.qj-btn--primary, .btn-primary {
+  background: var(--qj-brand);
+  border-color: var(--qj-brand);
+  color: var(--qj-on-brand);
+  box-shadow: var(--qj-e1);
+}
+.qj-btn--primary:hover, .btn-primary:hover { background: var(--qj-brand-hover); border-color: var(--qj-brand-hover); color: var(--qj-on-brand); box-shadow: var(--qj-e2); }
+.qj-btn--primary:active, .btn-primary:active { background: var(--qj-brand-active); border-color: var(--qj-brand-active); box-shadow: none; }
+
+/* --- 2 Secondary solid -------------------------------------------------- */
+.qj-btn--secondary, .btn-secondary {
+  background: var(--qj-surface-3);
+  border-color: var(--qj-line);
+  color: var(--qj-ink);
+}
+.qj-btn--secondary:hover, .btn-secondary:hover { background: var(--qj-surface-2); border-color: var(--qj-line-strong); color: var(--qj-ink); box-shadow: var(--qj-e1); }
+
+/* --- 3 Outline ---------------------------------------------------------- */
+.qj-btn--outline, .btn-outline-secondary, .btn-outline-primary, .btn-outline-dark {
+  background: transparent;
+  border-color: var(--qj-line-strong);
+  color: var(--qj-ink);
+}
+.qj-btn--outline:hover, .btn-outline-secondary:hover, .btn-outline-dark:hover {
+  background: var(--qj-surface-2);
+  border-color: var(--qj-ink);
+  color: var(--qj-ink);
+}
+.btn-outline-primary { border-color: var(--qj-line-brand); color: var(--qj-brand); }
+.btn-outline-primary:hover { background: var(--qj-brand-soft); border-color: var(--qj-brand); color: var(--qj-brand); }
+
+/* --- 4 Ghost ------------------------------------------------------------ */
+.qj-btn--ghost, .btn-ghost, .btn-link {
+  background: transparent;
+  border-color: transparent;
+  color: var(--qj-ink-2);
+  box-shadow: none;
+}
+.qj-btn--ghost:hover, .btn-ghost:hover, .btn-link:hover { background: var(--qj-surface-3); color: var(--qj-ink); }
+
+/* --- 5 Glass ------------------------------------------------------------ */
+.qj-btn--glass {
+  background: var(--qj-glass-bg);
+  border-color: var(--qj-glass-line);
+  color: var(--qj-ink);
+  box-shadow: var(--qj-e2), inset 0 1px 0 var(--qj-glass-line);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .qj-btn--glass { -webkit-backdrop-filter: blur(var(--qj-blur-sm)) saturate(160%); backdrop-filter: blur(var(--qj-blur-sm)) saturate(160%); }
+}
+.qj-btn--glass:hover { background: var(--qj-glass-bg-strong); color: var(--qj-ink); box-shadow: var(--qj-e3), inset 0 1px 0 var(--qj-glass-line); }
+
+/* --- 6 Clay raised ------------------------------------------------------ */
+.qj-btn--clay {
+  background: linear-gradient(180deg, var(--qj-brand-hover), var(--qj-brand));
+  border-color: transparent;
+  border-radius: var(--qj-r-lg);
+  color: var(--qj-on-brand);
+  box-shadow:
+    inset 0 2px 0 var(--qj-clay-light),
+    inset 0 -3px 2px rgba(0, 0, 0, .18),
+    0 5px 12px -3px rgba(var(--qj-brand-rgb), .5),
+    0 12px 26px -10px rgba(var(--qj-brand-rgb), .45);
+}
+.qj-btn--clay:hover { color: var(--qj-on-brand); filter: brightness(1.05); box-shadow: inset 0 2px 0 var(--qj-clay-light), inset 0 -3px 2px rgba(0, 0, 0, .18), 0 8px 18px -4px rgba(var(--qj-brand-rgb), .55), 0 18px 34px -12px rgba(var(--qj-brand-rgb), .5); }
+.qj-btn--clay:active { transform: translateY(2px); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .28); }
+.qj-btn--clay-neutral {
+  background: linear-gradient(180deg, var(--qj-surface), var(--qj-surface-3));
+  color: var(--qj-ink);
+  box-shadow: inset 0 2px 1px var(--qj-clay-light), inset 0 -3px 2px var(--qj-clay-dark), 0 6px 14px -5px var(--qj-clay-dark);
+}
+.qj-btn--clay-neutral:hover { color: var(--qj-ink); box-shadow: inset 0 2px 1px var(--qj-clay-light), inset 0 -3px 2px var(--qj-clay-dark), 0 9px 20px -6px var(--qj-clay-dark); }
+.qj-btn--clay-neutral:active { transform: translateY(2px); box-shadow: inset 0 2px 6px var(--qj-clay-dark); }
+
+/* --- 7/8 Neumorphic raised and inset ------------------------------------ */
+.qj-btn--neu {
+  background: var(--qj-neu-bg);
+  border-color: transparent;
+  color: var(--qj-ink);
+  box-shadow: -3px -3px 8px var(--qj-neu-hi), 4px 4px 10px var(--qj-neu-lo);
+}
+.qj-btn--neu:hover { color: var(--qj-ink); box-shadow: -4px -4px 10px var(--qj-neu-hi), 6px 6px 14px var(--qj-neu-lo); }
+.qj-btn--neu:active,
+.qj-btn--neu-inset,
+.qj-btn--neu[aria-pressed="true"] {
+  background: var(--qj-neu-bg);
+  color: var(--qj-ink);
+  transform: none;
+  box-shadow: inset -2px -2px 6px var(--qj-neu-hi), inset 3px 3px 8px var(--qj-neu-lo);
+}
+.qj-btn--neu[aria-pressed="true"] { color: var(--qj-brand); }
+
+/* --- 9 Destructive · 10 Success · 11 Warning ---------------------------- */
+.qj-btn--danger, .btn-danger { background: var(--qj-danger); border-color: var(--qj-danger); color: #fff; box-shadow: var(--qj-e1); }
+.qj-btn--danger:hover, .btn-danger:hover { background: var(--qj-danger); border-color: var(--qj-danger); color: #fff; filter: brightness(.93); box-shadow: var(--qj-e2); }
+[data-bs-theme="dark"] .qj-btn--danger, [data-bs-theme="dark"] .btn-danger { color: #2a0f0c; }
+.qj-btn--danger-soft, .btn-outline-danger {
+  background: var(--qj-danger-soft); border-color: transparent; color: var(--qj-danger); box-shadow: none;
+}
+.qj-btn--danger-soft:hover, .btn-outline-danger:hover { background: var(--qj-danger); border-color: var(--qj-danger); color: #fff; }
+[data-bs-theme="dark"] .btn-outline-danger:hover { color: #2a0f0c; }
+
+.qj-btn--success, .btn-success { background: var(--qj-success); border-color: var(--qj-success); color: #fff; }
+.qj-btn--success:hover, .btn-success:hover { filter: brightness(.94); color: #fff; }
+[data-bs-theme="dark"] .qj-btn--success, [data-bs-theme="dark"] .btn-success { color: #06241a; }
+
+.qj-btn--warning, .btn-warning { background: var(--qj-warning); border-color: var(--qj-warning); color: #fff; }
+.qj-btn--warning:hover, .btn-warning:hover { filter: brightness(.94); color: #fff; }
+[data-bs-theme="dark"] .qj-btn--warning, [data-bs-theme="dark"] .btn-warning { color: #2b1c05; }
+
+/* --- 12 Icon-only ------------------------------------------------------- */
+.qj-icon-btn, .qj-btn--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--qj-ctl-md);
+  height: var(--qj-ctl-md);
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--qj-r-md);
+  background: transparent;
+  color: var(--qj-ink-2);
+  font-size: var(--qj-icon-md);
+  cursor: pointer;
+  transition: background-color var(--qj-dur-2) var(--qj-ease), color var(--qj-dur-2) var(--qj-ease), box-shadow var(--qj-dur-2) var(--qj-ease), transform var(--qj-dur-1) var(--qj-ease);
+}
+.qj-icon-btn:hover, .qj-btn--icon:hover { background: var(--qj-surface-3); color: var(--qj-ink); }
+.qj-icon-btn:active { transform: translateY(1px); }
+.qj-icon-btn:focus-visible { outline: 2px solid var(--qj-accent); outline-offset: 2px; }
+.qj-icon-btn--sm { width: var(--qj-ctl-sm); height: var(--qj-ctl-sm); font-size: var(--qj-icon-sm); border-radius: var(--qj-r-sm); }
+.qj-icon-btn--lg { width: var(--qj-ctl-lg); height: var(--qj-ctl-lg); font-size: var(--qj-icon-lg); }
+.qj-icon-btn--outline { border-color: var(--qj-line-strong); }
+
+/* --- 13 Floating action ------------------------------------------------- */
+.qj-fab {
+  position: fixed;
+  right: max(var(--qj-s5), env(safe-area-inset-right));
+  bottom: max(var(--qj-s5), env(safe-area-inset-bottom));
+  z-index: 1035;
+  width: var(--qj-ctl-touch);
+  height: var(--qj-ctl-touch);
+  border: 0;
+  border-radius: var(--qj-r-pill);
+  background: linear-gradient(180deg, var(--qj-brand-hover), var(--qj-brand));
+  color: var(--qj-on-brand);
+  font-size: var(--qj-icon-lg);
+  box-shadow: 0 8px 20px -4px rgba(var(--qj-brand-rgb), .55), var(--qj-e4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--qj-dur-2) var(--qj-ease-spring), box-shadow var(--qj-dur-2) var(--qj-ease);
+}
+.qj-fab:hover { transform: translateY(-2px) scale(1.03); }
+.qj-fab:active { transform: translateY(1px) scale(.98); }
+
+/* --- 14 Compact POS action · 15 Kitchen action -------------------------- */
+.qj-btn--pos {
+  --qj-btn-h: var(--qj-ctl-touch);
+  --qj-btn-px: var(--qj-s3);
+  --qj-btn-fs: var(--qj-t-md);
+  --qj-btn-radius: var(--qj-r-lg);
+  flex-direction: column;
+  gap: var(--qj-s1);
+  justify-content: center;
+  font-weight: var(--qj-w-semi);
+  background: var(--qj-surface);
+  border-color: var(--qj-line);
+  color: var(--qj-ink);
+  box-shadow: var(--qj-e1);
+}
+.qj-btn--pos:hover { border-color: var(--qj-line-brand); box-shadow: var(--qj-e2); color: var(--qj-ink); }
+.qj-btn--pos:active { transform: translateY(1px); box-shadow: none; }
+
+.qj-btn--kitchen {
+  --qj-btn-h: var(--qj-ctl-touch);
+  --qj-btn-px: var(--qj-s5);
+  --qj-btn-fs: var(--qj-t-lg);
+  --qj-btn-radius: var(--qj-r-lg);
+  font-weight: var(--qj-w-bold);
+  letter-spacing: .01em;
+}
+
+/* --- 16 Link-style action ----------------------------------------------- */
+.qj-btn--link {
+  /* Was `min-height: 0`, which rendered an 18 px-tall control. Found by
+     the 390 px responsive sweep. The visual is unchanged -- underlined
+     text, no box -- but the hit area is now a real target. */
+  min-height: 2rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--qj-brand);
+  font-weight: var(--qj-w-semi);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  box-shadow: none;
+}
+.qj-btn--link:hover { color: var(--qj-brand-hover); background: none; }
+
+/* --- Loading state ------------------------------------------------------ */
+.qj-btn[data-loading="true"], .btn[data-loading="true"], .btn.is-loading {
+  color: transparent !important;
+  pointer-events: none;
+}
+.qj-btn[data-loading="true"]::after, .btn[data-loading="true"]::after, .btn.is-loading::after {
+  content: "";
+  position: absolute;
+  width: 1.1em;
+  height: 1.1em;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  color: var(--qj-on-brand);
+  animation: qj-spin .7s linear infinite;
+}
+.btn-outline-secondary[data-loading="true"]::after, .btn-secondary[data-loading="true"]::after, .qj-btn--ghost[data-loading="true"]::after { color: var(--qj-ink); }
+@keyframes qj-spin { to { transform: rotate(360deg); } }
+
+/* --- Groups ------------------------------------------------------------- */
+.qj-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--qj-s2); }
+.qj-btn-row--end { justify-content: flex-end; }
+
+/* Segmented control: neumorphic well with an inset selected key. */
+.qj-segmented {
+  display: inline-flex;
+  padding: var(--qj-s1);
+  gap: var(--qj-s1);
+  border-radius: var(--qj-r-lg);
+  background: var(--qj-neu-bg);
+  box-shadow: inset -2px -2px 6px var(--qj-neu-hi), inset 3px 3px 8px var(--qj-neu-lo);
+}
+.qj-segmented > * {
+  min-height: var(--qj-ctl-sm);
+  padding: 0 var(--qj-s3);
+  border: 0;
+  border-radius: var(--qj-r-md);
+  background: transparent;
+  color: var(--qj-muted);
+  font-size: var(--qj-t-sm);
+  font-weight: var(--qj-w-semi);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qj-s2);
+  text-decoration: none;
+  cursor: pointer;
+  transition: all var(--qj-dur-2) var(--qj-ease);
+}
+.qj-segmented > *:hover { color: var(--qj-ink); }
+.qj-segmented > [aria-current],
+.qj-segmented > [aria-pressed="true"],
+.qj-segmented > .is-active {
+  background: var(--qj-surface);
+  color: var(--qj-ink);
+  box-shadow: -2px -2px 5px var(--qj-neu-hi), 2px 2px 6px var(--qj-neu-lo);
+}
+
+
+/* =============================================================================
+   7 · FORMS
+   ========================================================================== */
+
+.form-label, .qj-field__label {
+  font-size: var(--qj-t-sm);
+  font-weight: var(--qj-w-semi);
+  color: var(--qj-ink-2);
+  margin-bottom: var(--qj-s2);
+  letter-spacing: -.004em;
+}
+
+.form-control, .form-select, .qj-input {
+  min-height: var(--qj-ctl-md);
+  padding: .5rem .875rem;
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line-strong);
+  border-radius: var(--qj-r-md);
+  color: var(--qj-ink);
+  font-size: var(--qj-t-base);
+  line-height: 1.45;
+  box-shadow: var(--qj-e1);
+  transition: border-color var(--qj-dur-2) var(--qj-ease), box-shadow var(--qj-dur-2) var(--qj-ease), background-color var(--qj-dur-2) var(--qj-ease);
+}
+.form-control:hover, .form-select:hover { border-color: var(--qj-ink-2); }
+.form-control:focus, .form-select:focus, .qj-input:focus {
+  background: var(--qj-surface);
+  border-color: var(--qj-accent);
+  box-shadow: 0 0 0 4px var(--qj-focus);
+  color: var(--qj-ink);
+  outline: none;
+}
+.form-control::placeholder { color: var(--qj-faint); }
+.form-control:disabled, .form-select:disabled { background: var(--qj-surface-3); color: var(--qj-muted); box-shadow: none; }
+textarea.form-control { min-height: 6rem; line-height: var(--qj-lh-base); }
+.form-control-lg { min-height: var(--qj-ctl-lg); font-size: var(--qj-t-md); border-radius: var(--qj-r-lg); }
+.form-control-sm, .form-select-sm { min-height: var(--qj-ctl-sm); padding: .25rem .625rem; font-size: var(--qj-t-sm); border-radius: var(--qj-r-sm); }
+
+/* app.css sets `background` as a shorthand on the select, which resets
+   repeat and position -- so this rule must restate both, or the chevron
+   tiles across the whole control. Found in the browser, not the source. */
+.form-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%237d7469' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M4 6.5 8 10.5 12 6.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right .75rem center;
+  background-size: 1rem 1rem;
+  padding-right: 2.25rem;
+  appearance: none;
+  -webkit-appearance: none;
+}
+[data-bs-theme="dark"] .form-select,
+[data-bs-theme="dark"] body.qj-site .form-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23aea396' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M4 6.5 8 10.5 12 6.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right .75rem center;
+  background-size: 1rem 1rem;
+}
+
+/* Search field with its icon. */
+.qj-search { position: relative; }
+.qj-search > i { position: absolute; left: .875rem; top: 50%; transform: translateY(-50%); color: var(--qj-faint); pointer-events: none; font-size: var(--qj-icon-sm); }
+.qj-search .form-control { padding-left: 2.4rem; }
+
+/* Check, radio, switch */
+.form-check-input {
+  width: 1.1em; height: 1.1em; margin-top: .22em;
+  background-color: var(--qj-surface);
+  border: 1px solid var(--qj-line-strong);
+  box-shadow: var(--qj-e1);
+  transition: background-color var(--qj-dur-2) var(--qj-ease), border-color var(--qj-dur-2) var(--qj-ease);
+}
+.form-check-input:checked { background-color: var(--qj-brand); border-color: var(--qj-brand); }
+.form-check-input:focus { border-color: var(--qj-accent); box-shadow: 0 0 0 4px var(--qj-focus); }
+.form-switch .form-check-input { width: 2.25em; height: 1.25em; margin-top: .15em; border-radius: var(--qj-r-pill); }
+
+.form-text, .qj-help { color: var(--qj-muted); font-size: var(--qj-t-sm); }
+.invalid-feedback, .qj-error-text { color: var(--qj-danger); font-size: var(--qj-t-sm); font-weight: var(--qj-w-medium); }
+.form-control.is-invalid, .form-select.is-invalid { border-color: var(--qj-danger); box-shadow: 0 0 0 4px rgba(var(--qj-danger-rgb), .18); }
+
+/* Form layout */
+.qj-form { display: grid; gap: var(--qj-s4); }
+.qj-form__section { padding: var(--qj-s5); background: var(--qj-surface); border: 1px solid var(--qj-line); border-radius: var(--qj-r-lg); box-shadow: var(--qj-e1); }
+.qj-form__section + .qj-form__section { margin-top: var(--qj-s4); }
+.qj-form__legend { font-size: var(--qj-t-lg); font-weight: var(--qj-w-semi); margin-bottom: var(--qj-s1); }
+.qj-form__actions {
+  display: flex; flex-wrap: wrap; gap: var(--qj-s2); align-items: center;
+  margin-top: var(--qj-s5); padding-top: var(--qj-s4); border-top: 1px solid var(--qj-line);
+}
+
+/* Quantity stepper — neumorphic, touch-sized. */
+.qj-stepper { display: inline-flex; align-items: center; gap: var(--qj-s1); padding: var(--qj-s1); border-radius: var(--qj-r-lg); background: var(--qj-neu-bg); box-shadow: inset -2px -2px 6px var(--qj-neu-hi), inset 3px 3px 8px var(--qj-neu-lo); }
+.qj-stepper input { width: 3rem; min-height: var(--qj-ctl-sm); text-align: center; border: 0; background: transparent; color: var(--qj-ink); font-variant-numeric: tabular-nums; font-weight: var(--qj-w-semi); }
+.qj-stepper input:focus { outline: 2px solid var(--qj-accent); outline-offset: 1px; border-radius: var(--qj-r-xs); }
+
+
+/* =============================================================================
+   8 · TABLES
+   ========================================================================== */
+
+.qj-table-wrap, .table-responsive {
+  border: 1px solid var(--qj-line);
+  border-radius: var(--qj-r-lg);
+  background: var(--qj-surface);
+  box-shadow: var(--qj-e1);
+  overflow: auto;
+}
+.card > .table-responsive, .card .table-responsive { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+
+.table {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--qj-ink);
+  margin: 0;
+  color: var(--qj-ink);
+  font-size: var(--qj-t-base);
+  border-color: var(--qj-line);
+}
+.table > thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--qj-s3) var(--qj-s4);
+  background: var(--qj-surface-2);
+  border-bottom: 1px solid var(--qj-line-strong);
+  color: var(--qj-muted);
+  font-size: var(--qj-t-2xs);
+  font-weight: var(--qj-w-bold);
+  letter-spacing: var(--qj-track-caps);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.table > tbody td, .table > tbody th {
+  padding: var(--qj-s3) var(--qj-s4);
+  border-bottom: 1px solid var(--qj-line);
+  vertical-align: middle;
+}
+.table > tbody tr:last-child > * { border-bottom: 0; }
+.table-hover > tbody > tr { transition: background-color var(--qj-dur-1) var(--qj-ease); }
+.table-hover > tbody > tr:hover > * { background: var(--qj-brand-softer); }
+.table tbody tr[aria-selected="true"] > *, .table tbody tr.is-selected > * { background: var(--qj-brand-soft); box-shadow: inset 3px 0 0 var(--qj-brand); }
+.table .qj-row-actions { display: flex; gap: var(--qj-s1); justify-content: flex-end; }
+
+/* A numeric column reads right-aligned, always. */
+.table th.qj-col-num, .table td.qj-col-num, .table .text-end { text-align: right; }
+
+
+/* =============================================================================
+   9 · CARDS, KPI, STATS
+   ========================================================================== */
+
+.card, .qj-card {
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e1);
+  color: var(--qj-ink);
+}
+.card-header, .qj-card__head {
+  padding: var(--qj-s4) var(--qj-s5);
+  background: transparent;
+  border-bottom: 1px solid var(--qj-line);
+  font-weight: var(--qj-w-semi);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qj-s3);
+}
+.card-body { padding: var(--qj-s5); }
+.card-footer { padding: var(--qj-s4) var(--qj-s5); background: var(--qj-surface-2); border-top: 1px solid var(--qj-line); }
+
+/* An interactive card lifts on hover; a static one never does. */
+.qj-card--link, .qj-tile {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  transition: transform var(--qj-dur-2) var(--qj-ease), box-shadow var(--qj-dur-2) var(--qj-ease), border-color var(--qj-dur-2) var(--qj-ease);
+}
+.qj-card--link:hover, .qj-tile:hover { transform: translateY(-2px); box-shadow: var(--qj-e3) !important; border-color: var(--qj-line-brand); color: inherit; }
+
+/* KPI tile. The number is sized against the tile, not the viewport, so a
+   long money value never overflows; see the container query below. */
+.qj-kpi {
+  position: relative;
+  container-type: inline-size;
+  height: 100%;
+  padding: var(--qj-s4) var(--qj-s5);
+  overflow: hidden;
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e1);
+}
+.qj-kpi::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--qj-brand), transparent 70%);
+  opacity: .5;
+}
+.qj-kpi__icon {
+  float: right;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--qj-r-md);
+  background: var(--qj-surface-3);
+  color: var(--qj-muted);
+  font-size: var(--qj-icon-md);
+}
+.qj-kpi__label { font-size: var(--qj-t-2xs); font-weight: var(--qj-w-bold); letter-spacing: var(--qj-track-caps); text-transform: uppercase; color: var(--qj-muted); }
+.qj-kpi__value {
+  margin-top: var(--qj-s2);
+  font-size: clamp(1.1rem, 13cqi, 1.95rem);
+  font-weight: var(--qj-w-semi);
+  line-height: var(--qj-lh-tight);
+  letter-spacing: var(--qj-track-tight);
+  font-variant-numeric: tabular-nums;
+}
+.qj-kpi__note { margin-top: var(--qj-s1); font-size: var(--qj-t-sm); color: var(--qj-muted); }
+.qj-kpi--accent { background: linear-gradient(155deg, var(--qj-surface) 42%, var(--qj-brand-soft)); }
+.qj-kpi--accent .qj-kpi__icon { background: var(--qj-brand); color: var(--qj-on-brand); }
+.qj-kpi--warn::before { background: linear-gradient(90deg, var(--qj-warning), transparent 70%); opacity: 1; }
+.qj-kpi--warn .qj-kpi__icon { background: var(--qj-warning-soft); color: var(--qj-warning); }
+
+/* The flex-row contract. Containment removes a tile from intrinsic-width
+   calculation, so without a basis it collapses to its padding (issue #53). */
+.qj-kpi-row > .qj-kpi,
+.qj-page-head .qj-kpi,
+.qj-kitchen-head .qj-kpi { min-width: 11rem; height: auto; }
+
+
+/* =============================================================================
+   10 · BADGES, CHIPS, PILLS
+   ========================================================================== */
+
+.qj-badge, .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  padding: .3em .7em;
+  border: 1px solid transparent;
+  border-radius: var(--qj-r-pill);
+  font-size: var(--qj-t-xs);
+  font-weight: var(--qj-w-semi);
+  letter-spacing: .01em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.qj-badge--neutral { background: var(--qj-surface-3); color: var(--qj-ink-2); }
+.qj-badge--brand   { background: var(--qj-brand-soft); color: var(--qj-brand); border-color: rgba(var(--qj-brand-rgb), .22); }
+.qj-badge--success { background: var(--qj-success-soft); color: var(--qj-success); border-color: rgba(var(--qj-success-rgb), .24); }
+.qj-badge--warning { background: var(--qj-warning-soft); color: var(--qj-warning); border-color: rgba(var(--qj-warning-rgb), .26); }
+.qj-badge--danger  { background: var(--qj-danger-soft); color: var(--qj-danger); border-color: rgba(var(--qj-danger-rgb), .24); }
+.qj-badge--info    { background: var(--qj-info-soft); color: var(--qj-info); border-color: rgba(var(--qj-info-rgb), .24); }
+.qj-badge--dot::before { content: ""; width: .45em; height: .45em; border-radius: 50%; background: currentColor; }
+
+/* Bootstrap's `.text-bg-*` utilities, which 51 badges in the templates
+   use. Bootstrap pairs each one with white text. That is right while the
+   semantic colour is dark, and wrong the moment it is not: the dark
+   palettes lighten success, warning and info so they read on a dark
+   surface, and white-on-#6cc496 measured 2.11:1 against a 4.5
+   requirement. The buttons already got this treatment
+   (`[data-bs-theme="dark"] .btn-success { color: #06241a }`); these
+   utilities were simply missed. Same colours, so a badge and a button of
+   the same status stay consistent. */
+.text-bg-success { background-color: var(--qj-success) !important; color: #fff !important; }
+.text-bg-warning { background-color: var(--qj-warning) !important; color: #fff !important; }
+.text-bg-danger  { background-color: var(--qj-danger)  !important; color: #fff !important; }
+.text-bg-info    { background-color: var(--qj-info)    !important; color: #fff !important; }
+[data-bs-theme="dark"] .text-bg-success { color: #06241a !important; }
+[data-bs-theme="dark"] .text-bg-warning { color: #2b1c05 !important; }
+[data-bs-theme="dark"] .text-bg-danger  { color: #2a0f0c !important; }
+[data-bs-theme="dark"] .text-bg-info    { color: #042322 !important; }
+/* The customer shell lightens them too, in BOTH of its themes. */
+.qj-site .text-bg-success { color: #06241a !important; }
+.qj-site .text-bg-warning { color: #2b1c05 !important; }
+.qj-site .text-bg-danger  { color: #2a0f0c !important; }
+.qj-site .text-bg-info    { color: #042322 !important; }
+[data-bs-theme="light"] .qj-site .text-bg-success,
+[data-bs-theme="light"] .qj-site .text-bg-warning,
+[data-bs-theme="light"] .qj-site .text-bg-danger,
+[data-bs-theme="light"] .qj-site .text-bg-info { color: #fff !important; }
+
+/* --- Status badges -------------------------------------------------------
+   One vocabulary for orders, payments, tables, reservations and stock. The
+   colours were previously hard-coded twice (a light set and a dark set) in
+   app.css, which meant the customer shell — a third theme — had never been
+   considered. Driving them from semantic tokens makes all four
+   shell/theme combinations correct by construction.
+
+   Colour is never the only cue: each badge also carries an icon and the
+   status word itself. */
+.qj-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  padding: .3em .7em;
+  border: 1px solid transparent;
+  border-radius: var(--qj-r-pill);
+  background: var(--qj-surface-3);
+  color: var(--qj-ink-2);
+  font-size: var(--qj-t-xs);
+  font-weight: var(--qj-w-semi);
+  line-height: 1.3;
+  letter-spacing: .01em;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+.qj-status .bi { font-size: .9em; }
+
+.qj-status--pending, .qj-status--unpaid, .qj-status--inactive {
+  background: var(--qj-surface-3); color: var(--qj-muted); border-color: var(--qj-line-strong);
+}
+.qj-status--confirmed, .qj-status--reserved {
+  background: var(--qj-info-soft); color: var(--qj-info); border-color: rgba(var(--qj-info-rgb), .28);
+}
+.qj-status--preparing, .qj-status--cleaning, .qj-status--low,
+.qj-status--partial, .qj-status--no_show {
+  background: var(--qj-warning-soft); color: var(--qj-warning); border-color: rgba(var(--qj-warning-rgb), .3);
+}
+.qj-status--ready, .qj-status--occupied {
+  background: var(--qj-brand-soft); color: var(--qj-brand); border-color: rgba(var(--qj-brand-rgb), .3);
+}
+.qj-status--served {
+  background: var(--qj-accent-soft); color: var(--qj-accent); border-color: rgba(var(--qj-accent-rgb), .28);
+}
+.qj-status--completed, .qj-status--available, .qj-status--paid, .qj-status--ok {
+  background: var(--qj-success-soft); color: var(--qj-success); border-color: rgba(var(--qj-success-rgb), .28);
+}
+.qj-status--cancelled, .qj-status--short, .qj-status--refunded {
+  background: var(--qj-danger-soft); color: var(--qj-danger); border-color: rgba(var(--qj-danger-rgb), .28);
+}
+.qj-status--out_of_service {
+  background: transparent; color: var(--qj-muted); border-color: var(--qj-line-strong); border-style: dashed;
+}
+
+.qj-chip {
+  display: inline-flex; align-items: center; gap: var(--qj-s2);
+  min-height: var(--qj-ctl-sm);
+  padding: 0 var(--qj-s3);
+  border: 1px solid var(--qj-line-strong);
+  border-radius: var(--qj-r-pill);
+  background: var(--qj-surface);
+  color: var(--qj-ink-2);
+  font-size: var(--qj-t-sm);
+  font-weight: var(--qj-w-medium);
+  text-decoration: none;
+  cursor: pointer;
+  transition: all var(--qj-dur-2) var(--qj-ease);
+}
+.qj-chip:hover { border-color: var(--qj-ink-2); color: var(--qj-ink); }
+.qj-chip[aria-pressed="true"], .qj-chip[aria-current], .qj-chip.is-active {
+  background: var(--qj-brand); border-color: var(--qj-brand); color: var(--qj-on-brand);
+}
+
+
+/* =============================================================================
+   11 · NAVIGATION
+   ========================================================================== */
+
+/* --- Operations sidebar: a dark lacquer rail in both themes -------------- */
+.qj-sidebar, .qj-sidebar__inner { background: #17130f; }
+[data-bs-theme="dark"] .qj-sidebar, [data-bs-theme="dark"] .qj-sidebar__inner { background: #0b0908; }
+.qj-sidebar__inner { border-right: 1px solid rgba(255, 245, 235, .07); }
+.qj-sidebar__group {
+  margin: var(--qj-s5) 0 var(--qj-s2);
+  padding-inline: var(--qj-s3);
+  font-size: var(--qj-t-2xs);
+  font-weight: var(--qj-w-bold);
+  letter-spacing: var(--qj-track-caps);
+  text-transform: uppercase;
+  /* .38 measured 3.41:1 on the sidebar in the light shell and 3.33:1 in
+     the dark one, against the 4.5 these need as small uppercase text.
+     .55 reads as 5.9 / 6.1 and is still plainly subordinate to the nav
+     links above it. */
+  color: rgba(255, 245, 235, .55);
+}
+.qj-sidebar .nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--qj-s3);
+  min-height: var(--qj-ctl-md);
+  margin-bottom: 2px;
+  padding: .5rem var(--qj-s3);
+  border-radius: var(--qj-r-md);
+  color: rgba(255, 245, 235, .74);
+  font-size: var(--qj-t-base);
+  font-weight: var(--qj-w-medium);
+  transition: background-color var(--qj-dur-2) var(--qj-ease), color var(--qj-dur-2) var(--qj-ease);
+}
+.qj-sidebar .nav-link > i { width: 1.25rem; font-size: var(--qj-icon-md); text-align: center; opacity: .85; }
+.qj-sidebar .nav-link:hover { background: rgba(255, 245, 235, .07); color: #fff; }
+.qj-sidebar .nav-link[aria-current="page"] {
+  background: linear-gradient(90deg, rgba(var(--qj-brand-rgb), .26), rgba(var(--qj-brand-rgb), .08));
+  color: #fff;
+}
+.qj-sidebar .nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 50%;
+  width: 3px; height: 1.1rem;
+  transform: translateY(-50%);
+  border-radius: 0 3px 3px 0;
+  background: var(--qj-brand);
+}
+.qj-sidebar__user {
+  display: flex; align-items: center; gap: var(--qj-s3);
+  margin-top: auto;
+  padding: var(--qj-s3);
+  border-radius: var(--qj-r-lg);
+  background: rgba(255, 245, 235, .055);
+  border: 1px solid rgba(255, 245, 235, .07);
+}
+
+/* --- Operations topbar: glass, floating over the content ---------------- */
+.qj-ops__topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+  display: flex;
+  align-items: center;
+  gap: var(--qj-s3);
+  min-height: var(--qj-topbar-h);
+  padding-inline: var(--qj-s4);
+  background: var(--qj-glass-bg);
+  border-bottom: 1px solid var(--qj-line);
+  box-shadow: 0 1px 0 var(--qj-line);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .qj-ops__topbar { -webkit-backdrop-filter: blur(var(--qj-blur)) saturate(170%); backdrop-filter: blur(var(--qj-blur)) saturate(170%); }
+}
+
+/* --- Customer top navigation: glass pane -------------------------------- */
+.qj-topnav {
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+  background: var(--qj-glass-bg);
+  border-bottom: 1px solid var(--qj-line);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .qj-topnav { -webkit-backdrop-filter: blur(var(--qj-blur)) saturate(170%); backdrop-filter: blur(var(--qj-blur)) saturate(170%); }
+}
+.qj-topnav .nav-link {
+  position: relative;
+  padding: .5rem var(--qj-s3);
+  border-radius: var(--qj-r-sm);
+  color: var(--qj-ink-2);
+  font-size: var(--qj-t-base);
+  font-weight: var(--qj-w-medium);
+  transition: color var(--qj-dur-2) var(--qj-ease), background-color var(--qj-dur-2) var(--qj-ease);
+}
+.qj-topnav .nav-link:hover { color: var(--qj-ink); background: var(--qj-brand-softer); }
+.qj-topnav .nav-link[aria-current="page"] { color: var(--qj-brand); }
+.qj-topnav .nav-link[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: var(--qj-s3); right: var(--qj-s3); bottom: .2rem;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--qj-brand);
+}
+
+/* A signed-in customer has six nav links plus the language switcher, the
+   theme switch and the cart. At 1280 px that totalled 1,350 px in a
+   1,108 px bar, so the quick-actions block wrapped to a second row. From
+   lg up the bar stays on one line and the link row is allowed to shrink
+   instead. Measured in the browser, not guessed. */
+@media (min-width: 992px) {
+  /* Scoped with .qj-site to match the specificity site.css uses; the
+     unscoped version lost to it and the bar kept wrapping. */
+  .qj-site .qj-topnav__bar, .qj-topnav__bar { flex-wrap: nowrap; }
+  .qj-site .qj-topnav__bar > .navbar-collapse,
+  .qj-topnav__bar > .navbar-collapse { min-width: 0; flex: 1 1 auto; }
+  .qj-site .qj-topnav .navbar-nav, .qj-topnav .navbar-nav { flex-wrap: nowrap; }
+  /* `!important` only because site.css sets this same padding with
+     `!important`; without it the tightening below never applied and a
+     signed-in customer's link row overflowed the bar by 34 px at
+     1280, sliding the account chip under the language switcher.
+     Measured in the browser, not guessed. */
+  .qj-site .qj-topnav .nav-link, .qj-topnav .nav-link {
+    padding-inline: var(--qj-s2) !important;
+    white-space: nowrap;
+  }
+  .qj-site .qj-topnav__quick, .qj-topnav__quick { flex: none; }
+  /* The link row gives way first; the account chip is identity and
+     holds its size, truncating its own label rather than overflowing. */
+  .qj-site .qj-topnav__bar > .navbar-collapse > .navbar-nav:not(.qj-topnav__account),
+  .qj-topnav__bar > .navbar-collapse > .navbar-nav:not(.qj-topnav__account) {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .qj-site .qj-topnav__account, .qj-topnav__account { flex: 0 1 auto; min-width: 0; }
+  .qj-site .qj-topnav__account .nav-link, .qj-topnav__account .nav-link { min-width: 0; }
+  .qj-site .qj-topnav__account .nav-link > span:not(.qj-avatar),
+  .qj-topnav__account .nav-link > span:not(.qj-avatar) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The restaurant's name is its identity -- the link row gives way
+     first, not the brand. */
+  .qj-site .qj-topnav .qj-brand, .qj-topnav .qj-brand { flex: none; }
+  .qj-site .qj-topnav .qj-brand__word, .qj-topnav .qj-brand__word { white-space: nowrap; }
+}
+@media (min-width: 1400px) {
+  .qj-site .qj-topnav .nav-link, .qj-topnav .nav-link { padding-inline: var(--qj-s3); }
+}
+
+/* --- Avatars ------------------------------------------------------------- */
+.qj-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem; height: 2rem;
+  border-radius: var(--qj-r-md);
+  background: linear-gradient(145deg, var(--qj-brand), var(--qj-brand-active));
+  color: var(--qj-on-brand);
+  font-size: var(--qj-t-sm);
+  font-weight: var(--qj-w-bold);
+  text-transform: uppercase;
+  flex: none;
+}
+.qj-role { font-size: var(--qj-t-2xs); font-weight: var(--qj-w-bold); letter-spacing: var(--qj-track-caps); text-transform: uppercase; color: var(--qj-muted); }
+
+/* --- Tabs ---------------------------------------------------------------- */
+.nav-tabs, .qj-tabs {
+  gap: var(--qj-s1);
+  border-bottom: 1px solid var(--qj-line);
+}
+.nav-tabs .nav-link, .qj-tabs > * {
+  border: 0;
+  border-radius: var(--qj-r-sm) var(--qj-r-sm) 0 0;
+  padding: var(--qj-s3) var(--qj-s4);
+  color: var(--qj-muted);
+  font-weight: var(--qj-w-semi);
+  font-size: var(--qj-t-base);
+  background: transparent;
+  position: relative;
+  transition: color var(--qj-dur-2) var(--qj-ease), background-color var(--qj-dur-2) var(--qj-ease);
+}
+.nav-tabs .nav-link:hover, .qj-tabs > *:hover { color: var(--qj-ink); background: var(--qj-surface-2); }
+.nav-tabs .nav-link.active, .qj-tabs > [aria-current], .qj-tabs > .is-active { color: var(--qj-brand); background: transparent; }
+.nav-tabs .nav-link.active::after, .qj-tabs > [aria-current]::after, .qj-tabs > .is-active::after {
+  content: ""; position: absolute; left: var(--qj-s3); right: var(--qj-s3); bottom: -1px; height: 2px; border-radius: 2px; background: var(--qj-brand);
+}
+
+/* --- Breadcrumbs --------------------------------------------------------- */
+.breadcrumb { font-size: var(--qj-t-sm); margin-bottom: var(--qj-s3); --bs-breadcrumb-divider-color: var(--qj-faint); }
+.breadcrumb-item a { color: var(--qj-muted); text-decoration: none; }
+.breadcrumb-item a:hover { color: var(--qj-brand); text-decoration: underline; }
+.breadcrumb-item.active { color: var(--qj-ink-2); }
+
+/* --- Pagination ---------------------------------------------------------- */
+.qj-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--qj-s3); margin-top: var(--qj-s4); }
+.qj-pager__state { font-size: var(--qj-t-sm); color: var(--qj-muted); font-variant-numeric: tabular-nums; }
+
+
+/* =============================================================================
+   12 · OVERLAYS — modal, dropdown, popover, toast, drawer
+   ==========================================================================
+   Everything that floats is glass. This is the one place the treatment is
+   applied wholesale, because it is exactly what glass is for. */
+
+.modal-content {
+  background: var(--qj-glass-bg-strong);
+  border: 1px solid var(--qj-glass-line);
+  border-radius: var(--qj-r-xl);
+  box-shadow: var(--qj-e5);
+  color: var(--qj-ink);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .modal-content { -webkit-backdrop-filter: blur(var(--qj-blur-lg)) saturate(170%); backdrop-filter: blur(var(--qj-blur-lg)) saturate(170%); }
+}
+.modal-header, .modal-footer { border-color: var(--qj-line); padding: var(--qj-s4) var(--qj-s5); }
+.modal-body { padding: var(--qj-s5); }
+.modal-backdrop.show { background: var(--qj-overlay); opacity: 1; }
+.modal.fade .modal-dialog { transition: transform var(--qj-dur-3) var(--qj-ease-out), opacity var(--qj-dur-3) var(--qj-ease); transform: translateY(12px) scale(.985); }
+.modal.show .modal-dialog { transform: none; }
+
+.dropdown-menu {
+  padding: var(--qj-s2);
+  background: var(--qj-glass-bg-strong);
+  border: 1px solid var(--qj-glass-line);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e4);
+  color: var(--qj-ink);
+  --bs-dropdown-link-color: var(--qj-ink-2);
+  --bs-dropdown-link-hover-bg: var(--qj-brand-soft);
+  --bs-dropdown-link-hover-color: var(--qj-ink);
+  --bs-dropdown-link-active-bg: var(--qj-brand);
+  --bs-dropdown-link-active-color: var(--qj-on-brand);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .dropdown-menu { -webkit-backdrop-filter: blur(var(--qj-blur)) saturate(170%); backdrop-filter: blur(var(--qj-blur)) saturate(170%); }
+}
+.dropdown-item { border-radius: var(--qj-r-sm); padding: .5rem .75rem; font-size: var(--qj-t-base); display: flex; align-items: center; gap: var(--qj-s2); }
+.dropdown-divider { border-color: var(--qj-line); margin: var(--qj-s2) 0; }
+.dropdown-item-text { padding: .35rem .75rem; }
+
+.offcanvas {
+  background: var(--qj-surface);
+  color: var(--qj-ink);
+  border-right: 1px solid var(--qj-line);
+}
+.offcanvas-backdrop.show { background: var(--qj-overlay); opacity: 1; }
+
+/* Toasts: glass cards that slide in from the corner. */
+/* Top-right, under the sticky topbar. `align-content: start` and the
+   explicit `bottom: auto` matter: app.css already anchors this container
+   to the top, so adding a bottom made it span the viewport and stretched a
+   single toast into a full-height panel. Seen in the browser the first
+   time a validation message fired. */
+.qj-toasts {
+  position: fixed;
+  top: calc(var(--qj-topbar-h) + var(--qj-s3));
+  bottom: auto;
+  right: max(var(--qj-s4), env(safe-area-inset-right));
+  left: auto;
+  z-index: 1090;
+  display: grid;
+  align-content: start;
+  gap: var(--qj-s2);
+  width: min(26rem, calc(100vw - 2rem));
+  margin-top: 0;
+}
+.qj-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--qj-s3);
+  padding: var(--qj-s3) var(--qj-s4);
+  background: var(--qj-glass-bg-strong);
+  border: 1px solid var(--qj-glass-line);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e4);
+  color: var(--qj-ink);
+  font-size: var(--qj-t-base);
+  animation: qj-toast-in var(--qj-dur-3) var(--qj-ease-out) both;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .qj-toast { -webkit-backdrop-filter: blur(var(--qj-blur)) saturate(170%); backdrop-filter: blur(var(--qj-blur)) saturate(170%); }
+}
+.qj-toast__icon { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: var(--qj-r-sm); flex: none; font-size: var(--qj-t-sm); }
+.qj-toast--success .qj-toast__icon { background: var(--qj-success-soft); color: var(--qj-success); }
+.qj-toast--error .qj-toast__icon { background: var(--qj-danger-soft); color: var(--qj-danger); }
+.qj-toast--success { box-shadow: var(--qj-e4), inset 3px 0 0 var(--qj-success); }
+.qj-toast--error { box-shadow: var(--qj-e4), inset 3px 0 0 var(--qj-danger); }
+.qj-toast__body { flex: 1; min-width: 0; }
+@keyframes qj-toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+
+/* Alerts */
+.alert { border-radius: var(--qj-r-lg); border: 1px solid var(--qj-line); padding: var(--qj-s4) var(--qj-s5); font-size: var(--qj-t-base); }
+.alert-success { background: var(--qj-success-soft); border-color: rgba(var(--qj-success-rgb), .25); color: var(--qj-success); }
+.alert-danger  { background: var(--qj-danger-soft);  border-color: rgba(var(--qj-danger-rgb), .25);  color: var(--qj-danger); }
+.alert-warning { background: var(--qj-warning-soft); border-color: rgba(var(--qj-warning-rgb), .28); color: var(--qj-warning); }
+.alert-info    { background: var(--qj-info-soft);    border-color: rgba(var(--qj-info-rgb), .25);    color: var(--qj-info); }
+
+/* Tooltips */
+.tooltip-inner { background: var(--qj-n900); color: var(--qj-n0); border-radius: var(--qj-r-sm); font-size: var(--qj-t-sm); padding: .35rem .6rem; }
+[data-bs-theme="dark"] .tooltip-inner { background: var(--qj-n200); color: var(--qj-ink); }
+
+
+/* =============================================================================
+   13 · DATA DISPLAY — progress, skeletons, empty states
+   ========================================================================== */
+
+.progress { height: .5rem; background: var(--qj-surface-3); border-radius: var(--qj-r-pill); overflow: hidden; }
+.progress-bar { background: var(--qj-brand); }
+
+.qj-meter { height: .375rem; border-radius: var(--qj-r-pill); background: var(--qj-surface-3); overflow: hidden; }
+/* The fill is a bare `<span>` with an inline width, styled by app.css as
+   `.qj-meter > span` -- including the sage / gold / danger colour coding
+   that `.qj-meter--low` and `--short` switch between. A `.qj-meter__fill`
+   rule used to sit here and matched nothing. It is NOT re-pointed at
+   `> span`: a flat `--qj-brand` fill would win over app.css and destroy
+   the stock-level colour coding, which is the only thing the meter is
+   for. */
+
+.qj-skeleton {
+  border-radius: var(--qj-r-sm);
+  background: linear-gradient(90deg, var(--qj-surface-3) 25%, var(--qj-surface-2) 37%, var(--qj-surface-3) 63%);
+  background-size: 400% 100%;
+  animation: qj-shimmer 1.3s ease-in-out infinite;
+}
+@keyframes qj-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+
+/* Empty state — clay, because it is the one surface that benefits from
+   feeling like an object rather than a hole in the page. */
+.qj-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--qj-s2);
+  padding: var(--qj-s7) var(--qj-s5);
+  text-align: center;
+  background: var(--qj-surface-2);
+  border: 1px dashed var(--qj-line-strong);
+  border-radius: var(--qj-r-xl);
+  color: var(--qj-muted);
+}
+.qj-empty__icon {
+  display: grid;
+  place-items: center;
+  width: 3.5rem; height: 3.5rem;
+  margin-bottom: var(--qj-s2);
+  border-radius: var(--qj-r-xl);
+  background: var(--qj-surface);
+  color: var(--qj-brand);
+  font-size: 1.5rem;
+  box-shadow: inset 0 2px 1px var(--qj-clay-light), inset 0 -3px 2px var(--qj-clay-dark), 0 6px 14px -5px var(--qj-clay-dark);
+}
+.qj-empty__title { color: var(--qj-ink); font-size: var(--qj-t-lg); font-weight: var(--qj-w-semi); }
+
+
+/* =============================================================================
+   14 · POS AND KITCHEN
+   ==========================================================================
+   Operational speed over decoration: no entrance animation, no hover lift,
+   touch targets at or above 3.25rem. */
+
+.qj-pos { display: grid; gap: var(--qj-s4); }
+@media (min-width: 992px) {
+  .qj-pos { grid-template-columns: minmax(0, 1fr) 23rem; align-items: start; }
+  .qj-pos__cart { position: sticky; top: calc(var(--qj-topbar-h) + var(--qj-s4)); max-height: calc(100vh - var(--qj-topbar-h) - var(--qj-s6)); overflow: auto; }
+}
+.qj-pos__grid { display: grid; gap: var(--qj-s3); grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); }
+.qj-pos__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qj-s1);
+  min-height: 6.5rem;
+  padding: var(--qj-s3);
+  text-align: left;
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line);
+  border-radius: var(--qj-r-lg);
+  color: var(--qj-ink);
+  box-shadow: var(--qj-e1);
+  cursor: pointer;
+  transition: border-color var(--qj-dur-1) var(--qj-ease), box-shadow var(--qj-dur-1) var(--qj-ease);
+}
+.qj-pos__item:hover { border-color: var(--qj-line-brand); box-shadow: var(--qj-e2); }
+.qj-pos__item:active { transform: translateY(1px); }
+.qj-pos__item-name { font-weight: var(--qj-w-semi); font-size: var(--qj-t-base); line-height: var(--qj-lh-snug); }
+.qj-pos__item-price { margin-top: auto; font-variant-numeric: tabular-nums; font-weight: var(--qj-w-bold); color: var(--qj-brand); }
+.qj-pos__item.is-in-order { border-color: var(--qj-brand); box-shadow: var(--qj-e2), inset 0 0 0 1px var(--qj-brand); }
+.qj-pos__item-qty { margin-top: var(--qj-s2); }
+.qj-pos__item-qty .form-control { min-height: 2.5rem; text-align: center; font-weight: var(--qj-w-semi); font-variant-numeric: tabular-nums; }
+.qj-pos__item .qj-pos__item-name { cursor: pointer; margin: 0; }
+
+/* Radio set rendered as a segmented control. The inputs are real radios,
+   kept in the accessibility tree and reachable by the arrow keys; only
+   their boxes are hidden. */
+.qj-radio-set { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: var(--qj-s2); }
+.qj-radio-set__input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.qj-radio-set__label {
+  display: flex; align-items: center; justify-content: center; gap: var(--qj-s2);
+  min-height: var(--qj-ctl-lg);
+  padding: 0 var(--qj-s3);
+  border: 1px solid var(--qj-line-strong);
+  border-radius: var(--qj-r-md);
+  background: var(--qj-surface);
+  color: var(--qj-ink-2);
+  font-size: var(--qj-t-base);
+  font-weight: var(--qj-w-semi);
+  cursor: pointer;
+  transition: all var(--qj-dur-2) var(--qj-ease);
+}
+.qj-radio-set__label:hover { border-color: var(--qj-ink-2); color: var(--qj-ink); }
+.qj-radio-set__input:checked + .qj-radio-set__label {
+  background: var(--qj-brand); border-color: var(--qj-brand); color: var(--qj-on-brand);
+  box-shadow: inset 0 2px 0 var(--qj-clay-light), inset 0 -2px 2px rgba(0, 0, 0, .15);
+}
+.qj-radio-set__input:focus-visible + .qj-radio-set__label { outline: 2px solid var(--qj-accent); outline-offset: 2px; }
+
+/* Order lines in the POS panel and on an order page. */
+.qj-order-lines { list-style: none; margin: 0; padding: 0; }
+.qj-order-lines > li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: var(--qj-s3);
+  padding: var(--qj-s3) var(--qj-s4);
+  border-bottom: 1px solid var(--qj-line);
+  font-size: var(--qj-t-base);
+}
+.qj-order-lines > li:last-child { border-bottom: 0; }
+.qj-order-lines__name { min-width: 0; overflow-wrap: anywhere; }
+.qj-order-lines__qty { color: var(--qj-muted); font-variant-numeric: tabular-nums; }
+
+/* A totals list: label left, figure right, figures aligned down the column. */
+.qj-totals { display: grid; grid-template-columns: 1fr auto; gap: var(--qj-s1) var(--qj-s4); margin: 0; }
+.qj-totals dt { font-weight: var(--qj-w-regular); color: var(--qj-muted); }
+.qj-totals dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.qj-totals dt.is-total, .qj-totals dd.is-total { font-weight: var(--qj-w-semi); color: var(--qj-ink); font-size: var(--qj-t-lg); }
+
+.qj-pos__total { display: flex; align-items: baseline; justify-content: space-between; gap: var(--qj-s3); padding-top: var(--qj-s3); border-top: 1px solid var(--qj-line-strong); }
+.qj-pos__total-value { font-size: var(--qj-t-2xl); font-weight: var(--qj-w-bold); font-variant-numeric: tabular-nums; letter-spacing: var(--qj-track-tight); }
+
+/* The POS action bar, below lg only. Fixed to the bottom of the viewport
+   so the running total and the submits stay reachable while the product
+   grid is scrolled. The page reserves its height so nothing is covered. */
+.qj-pos__bar {
+  position: fixed;
+  left: 0; right: 0;
+  bottom: 0;
+  z-index: 1040;
+  display: flex;
+  align-items: center;
+  gap: var(--qj-s2);
+  padding: var(--qj-s3) var(--qj-s4);
+  padding-bottom: max(var(--qj-s3), env(safe-area-inset-bottom));
+  background: var(--qj-glass-bg-strong);
+  border-top: 1px solid var(--qj-line-strong);
+  box-shadow: 0 -8px 24px -12px rgba(0, 0, 0, .4);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .qj-pos__bar { -webkit-backdrop-filter: blur(var(--qj-blur)) saturate(170%); backdrop-filter: blur(var(--qj-blur)) saturate(170%); }
+}
+.qj-pos__bar-total { display: flex; flex-direction: column; line-height: 1.15; margin-right: auto; min-width: 0; }
+.qj-pos__bar-total .qj-price { font-size: var(--qj-t-lg); font-weight: var(--qj-w-bold); font-variant-numeric: tabular-nums; }
+.qj-pos__bar .qj-btn { min-height: var(--qj-ctl-touch); flex: 0 0 auto; }
+@media (max-width: 991.98px) {
+  /* Reserve the bar's height, or it covers the last row of dishes. */
+  .qj-pos { padding-bottom: 5.5rem; }
+}
+
+/* Kitchen: read from two metres away. */
+.qj-kitchen-head { display: flex; flex-wrap: wrap; gap: var(--qj-s4); align-items: stretch; }
+.qj-lane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qj-s3);
+  min-height: 12rem;
+  padding: var(--qj-s3);
+  border-radius: var(--qj-r-xl);
+  background: var(--qj-surface-sunken);
+  border: 1px solid var(--qj-line);
+}
+.qj-lane__head {
+  display: flex; align-items: center; gap: var(--qj-s2);
+  padding: var(--qj-s1) var(--qj-s2);
+  font-size: var(--qj-t-sm);
+  font-weight: var(--qj-w-bold);
+  letter-spacing: var(--qj-track-caps);
+  text-transform: uppercase;
+  color: var(--qj-muted);
+}
+.qj-kot {
+  padding: var(--qj-s4);
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line);
+  border-left: 4px solid var(--qj-brand);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e2);
+}
+/* There is no `.qj-kot__no` in any template -- the kitchen ticket's order
+   number is `.qj-kot__id`, which app.css and §16 below both style. The
+   rule that used to sit here matched nothing, in the same way the
+   floor-plan section did before it was renamed. Nothing rendered wrong,
+   because the correctly-named rule exists; it is removed so the next
+   reader is not misled into thinking this is where that number is sized. */
+.qj-kot--warm { border-left-color: var(--qj-warning); }
+.qj-kot--late { border-left-color: var(--qj-danger); box-shadow: var(--qj-e2), 0 0 0 1px rgba(var(--qj-danger-rgb), .28); }
+.qj-kitchen-alert {
+  display: flex; align-items: center; gap: var(--qj-s3);
+  padding: var(--qj-s3) var(--qj-s5);
+  border-radius: var(--qj-r-lg);
+  background: var(--qj-success);
+  color: #fff;
+  font-size: var(--qj-t-lg);
+  font-weight: var(--qj-w-semi);
+  box-shadow: var(--qj-e2);
+}
+[data-bs-theme="dark"] .qj-kitchen-alert { color: #06241a; }
+
+/* Floor plan.
+   The markup calls these `.qj-tablecard` -- written as `.qj-table-card`
+   first, which matched nothing and made this whole section dead code. The
+   status rail and base card come from app.css; what the redesign adds is
+   the lift, the type scale on the table number and a focus ring for
+   keyboard users. */
+.qj-tablecard {
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e1);
+  transition: box-shadow var(--qj-dur-2) var(--qj-ease), transform var(--qj-dur-2) var(--qj-ease), border-color var(--qj-dur-2) var(--qj-ease);
+}
+.qj-tablecard:hover { box-shadow: var(--qj-e3); transform: translateY(-2px); border-color: var(--qj-line-strong); }
+.qj-tablecard:focus-within { border-color: var(--qj-accent); box-shadow: var(--qj-e2), 0 0 0 3px var(--qj-focus); }
+.qj-tablecard::before { height: 3px; }
+.qj-tablecard__name {
+  font-size: var(--qj-t-2xl);
+  font-weight: var(--qj-w-bold);
+  letter-spacing: var(--qj-track-tight);
+  line-height: 1;
+}
+.qj-tablecard--out_of_service { opacity: .72; }
+.qj-seats { display: flex; gap: 3px; flex-wrap: wrap; }
+.qj-floor { display: grid; gap: var(--qj-s4); grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+.qj-legend { display: flex; flex-wrap: wrap; gap: var(--qj-s2) var(--qj-s4); font-size: var(--qj-t-sm); color: var(--qj-muted); }
+.qj-dot { width: .55rem; height: .55rem; border-radius: 50%; display: inline-block; margin-right: .35rem; }
+.qj-panel {
+  background: var(--qj-surface);
+  border: 1px solid var(--qj-line);
+  border-radius: var(--qj-r-lg);
+  box-shadow: var(--qj-e1);
+}
+
+/* --- Customer hero over a photograph -----------------------------------
+   The hero sits on a photograph under a dark scrim, so its type is light
+   in BOTH themes. Inheriting --qj-ink put dark ink on a dark veil the
+   moment the light theme existed; this pins it instead. */
+.qj-site .qj-hero,
+.qj-site .qj-hero h1,
+.qj-site .qj-hero h2,
+.qj-site .qj-hero .lead,
+.qj-site .qj-hero p,
+.qj-site .qj-hero__facts { color: #f7f4ee; }
+.qj-site .qj-hero .qj-eyebrow,
+.qj-site .qj-hero h1 em,
+.qj-site .qj-hero h2 em { color: var(--qj-champagne, #e6c98a); }
+[data-bs-theme="light"] .qj-site .qj-hero .qj-eyebrow,
+[data-bs-theme="light"] .qj-site .qj-hero h1 em,
+[data-bs-theme="light"] .qj-site .qj-hero h2 em { color: #f0d9a4; }
+.qj-site .qj-hero .lead, .qj-site .qj-hero__facts { color: rgba(247, 244, 238, .9); }
+
+/* The same mistake, one component over: the category / diet / flag chips
+   sit on the dish photograph. app.css had pinned them deliberately
+   ("the chip is light in both themes"); the redesign replaced all three
+   with a scrim-tinted background plus theme-following ink -- so in the
+   LIGHT theme they rendered near-black on near-black. Measured at
+   1.74:1 against a 4.5 requirement, and plainly invisible in the
+   browser.
+
+   The veil is right; the ink is what has to stop following the theme.
+   (The scrim token itself stays site.css's, and is not read here --
+   test_design_system guards exactly that.) */
+.qj-site .qj-food__tag,
+.qj-site .qj-food__diet,
+.qj-site .qj-food__flag { color: #f7f4ee; border-color: rgba(247, 244, 238, .28); }
+.qj-site .qj-food__diet .qj-veg--veg { color: #7fd79b; }
+.qj-site .qj-food__diet .qj-veg--egg { color: #f4cd68; }
+.qj-site .qj-food__diet .qj-veg--non { color: #f58b7d; }
+/* The hero's own buttons sit on the photo, so they carry their own
+   colours rather than the page's. */
+.qj-site .qj-hero .btn-outline-secondary,
+.qj-site .qj-hero .btn-outline-light {
+  border-color: rgba(247, 244, 238, .5);
+  color: #f7f4ee;
+  background: rgba(255, 255, 255, .06);
+}
+.qj-site .qj-hero .btn-outline-secondary:hover,
+.qj-site .qj-hero .btn-outline-light:hover { background: rgba(255, 255, 255, .16); border-color: #f7f4ee; color: #fff; }
+
+/* --- Three measured contrast fixes outside the hero --------------------
+   `.btn-outline-light` is Bootstrap's "white text" outline. Over the hero
+   photograph that is exactly right, and the rule above keeps it. On the
+   customer dashboard the same class sits on a cream card, where white on
+   #fbf8f1 measured 1.06:1 -- the button was effectively invisible in the
+   light theme. Everywhere that is not the hero it follows the tokens,
+   like the other outline variants already do.
+
+   Written as `.btn.btn-outline-light` (0,2,0) rather than the bare class,
+   because `app.css`'s `.qj-spotlight a { color: #fff }` (0,1,1) was the
+   rule actually winning -- the spotlight panel used to be dark, and
+   site.css already re-inked its links for the light theme but excluded
+   `.btn`. The hero rule, `.qj-site .qj-hero .btn-outline-light` (0,3,0),
+   still outranks this wherever the button really is on a photograph. */
+.btn.btn-outline-light {
+  background: transparent;
+  border-color: var(--qj-line-strong);
+  color: var(--qj-ink);
+}
+.btn.btn-outline-light:hover {
+  background: var(--qj-surface-2);
+  border-color: var(--qj-ink);
+  color: var(--qj-ink);
+}
+
+/* The kitchen's "late" age chip paints white on `--qj-danger`. In the
+   light themes that colour is a deep red and white is correct; the dark
+   themes lighten it to a salmon, where white measured 2.58:1. The warm
+   (15 min) chip already had a dark-theme pair in app.css -- the late one
+   was missed. */
+[data-bs-theme="dark"] .qj-kot--late .qj-kot__age {
+  background: rgba(var(--qj-danger-rgb), .18);
+  color: var(--qj-danger);
+}
+
+/* Bootstrap's `code` pink (#d63384) measured 4.10:1 on the card surface
+   and 3.50:1 inside a pre. The brand reads as code just as well. */
+code, kbd, samp { color: var(--qj-ink); background: var(--qj-surface-3); }
+pre code { background: transparent; }
+
+
+/* =============================================================================
+   15 · MOTION
+   ========================================================================== */
+
+.qj-reveal { animation: qj-rise var(--qj-dur-4) var(--qj-ease-out) both; }
+@keyframes qj-rise { from { opacity: 0; transform: translateY(8px); } }
+
+.qj-ripple { position: relative; overflow: hidden; }
+
+
+/* =============================================================================
+   16 · ACCESSIBILITY
+   ========================================================================== */
+
+:focus-visible { outline: 2px solid var(--qj-accent); outline-offset: 2px; }
+.qj-skip-link {
+  position: fixed; top: var(--qj-s3); left: var(--qj-s3); z-index: 2000;
+  padding: var(--qj-s3) var(--qj-s4);
+  background: var(--qj-brand); color: var(--qj-on-brand);
+  border-radius: var(--qj-r-md); font-weight: var(--qj-w-semi);
+  box-shadow: var(--qj-e4);
+}
+
+/* Targets stay thumb-sized on touch devices even where the visual control
+   is small. */
+@media (pointer: coarse) {
+  .qj-btn, .btn, .qj-icon-btn, .qj-chip, .nav-link, .dropdown-item { min-height: var(--qj-tap-min); }
+  .qj-icon-btn { width: var(--qj-tap-min); height: var(--qj-tap-min); }
+  /* The 24 px floor for checkboxes and radios is a property of the
+     pointer, not of the window: a 1024 px counter tablet is operated by a
+     thumb too. See the note in the max-width: 768px block in section 17. */
+  .form-check-input:not(.qj-radio-set__input) {
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: 0;
+  }
+  .form-switch .form-check-input:not(.qj-radio-set__input) {
+    width: 2.75rem;
+    height: 1.5rem;
+  }
+}
+
+/* Touch targets, from the 390 px sweep (2026-11-21).
+   These controls are visually small on purpose -- a "see all" link beside
+   a section heading, the order number on a kitchen ticket. Their hit area
+   is expanded without changing how they look: padding on the block axis,
+   and a real WCAG 2.5.8 floor wherever the pointer is coarse.
+   `.qj-kot__id` mattered most: the kitchen board is operated by a thumb. */
+.card-header a:not(.qj-btn):not(.btn),
+.qj-section__head a:not(.qj-btn):not(.btn),
+.qj-kot__id {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+}
+
+@media (pointer: coarse) {
+  .qj-btn--link,
+  .qj-kot__id,
+  .card-header a:not(.qj-btn):not(.btn),
+  .qj-section__head a:not(.qj-btn):not(.btn),
+  .qj-page-header a:not(.qj-btn):not(.btn),
+  /* Content links that are laid out as rows rather than inside a
+     sentence -- a dish name in the cart, an order number in a list, the
+     "see the full menu" link under a section heading. WCAG 2.5.8 exempts
+     links inside a sentence; these are not, so they get a real target. */
+  .qj-table-wrap a:not(.qj-btn):not(.btn),
+  .table a:not(.qj-btn):not(.btn),
+  li > a.fw-semibold,
+  a.fw-semibold.text-decoration-none,
+  a.qj-display {
+    min-height: var(--qj-tap-min);
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .qj-btn:active, .btn:active, .qj-tile:hover, .qj-card--link:hover, .qj-tablecard:hover, .qj-fab:hover { transform: none; }
+}
+
+@media (prefers-contrast: more) {
+  :root, [data-bs-theme="dark"], body.qj-site {
+    --qj-line: var(--qj-line-strong);
+    --qj-glass-bg: var(--qj-surface);
+    --qj-glass-bg-strong: var(--qj-surface);
+  }
+  .qj-glass, .modal-content, .dropdown-menu, .qj-toast, .qj-ops__topbar, .qj-topnav {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+
+/* =============================================================================
+   17 · RESPONSIVE
+   ==========================================================================
+   Verified at 390 / 768 / 1024 / 1280 / 1440 / 1920. */
+
+@media (max-width: 991.98px) {
+  :root { --qj-topbar-h: 3.5rem; }
+  .qj-page-head { align-items: flex-start; }
+  .qj-page-head__actions { width: 100%; }
+  .card-body, .qj-form__section { padding: var(--qj-s4); }
+}
+
+@media (max-width: 575.98px) {
+  :root { --qj-gutter: .75rem; }
+  h1, .qj-h1 { font-size: var(--qj-t-2xl); }
+  .qj-page-head { padding-bottom: var(--qj-s3); margin-bottom: var(--qj-s4); }
+  .card-body, .qj-form__section { padding: var(--qj-s4) var(--qj-s3); }
+  .table > thead th, .table > tbody td, .table > tbody th { padding: var(--qj-s3); }
+  .qj-toasts { right: var(--qj-s3); left: var(--qj-s3); width: auto; top: calc(var(--qj-topbar-h) + var(--qj-s2)); }
+  .qj-pos__grid { grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); }
+  /* A row of actions becomes a column, so nothing is squeezed below its
+     tap target. */
+  .qj-form__actions > .qj-btn, .qj-form__actions > .btn { flex: 1 1 100%; }
+}
+
+/* Touch targets, measured at 390 and 768 in the responsive harness.
+
+   Two findings, kept apart because they are not the same severity:
+
+   * The customer footer's "Visit" links were 17 px tall -- plain anchors
+     in a list, so their target was the line box. That is below the 24x24
+     minimum of WCAG 2.2 SC 2.5.8, i.e. an actual AA failure.
+   * Every `.btn-sm` row action (Open / Edit / Recipe / Mark sold out) was
+     32 px. That passes 2.5.8, but a 32 px key in a dense table is a
+     mis-tap waiting to happen on a counter tablet.
+
+   Both are raised only where a finger is plausibly the pointer, so the
+   desktop tables keep their density. */
+@media (max-width: 768px) {
+  .qj-site .qj-footer li > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--qj-touch, 2.75rem);
+  }
+  .btn-sm, .btn-group-sm > .btn, .qj-btn--sm {
+    min-height: 2.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* The report range filters are `.form-control-sm` date boxes at 32 px;
+     a date field is harder to hit accurately than a button, not easier. */
+  .form-control-sm, .form-select-sm, .input-group-sm > .form-control,
+  .input-group-sm > .form-select { min-height: 2.5rem; }
+
+  /* Checkboxes and radios were 1.1em -- 17.6 px -- which is below the
+     24x24 minimum of WCAG 2.2 SC 2.5.8, the same class of AA failure as
+     the footer links above, and missed on the first sweep because the
+     harness reported it among the exempt inline links. It is not exempt:
+     a checkbox is a control, not a link inside a sentence.
+
+     Found on the 2026-11-22 re-run at 390 and 768 (`#is_available` on
+     the menu editor, `#is_active` on the inventory editor), but it comes
+     from the shared boolean macro in `partials/_forms.html`, so it is
+     every boolean field in the product plus the checkout source radios.
+
+     1.5rem is exactly Bootstrap's own `.form-check` gutter (1.5em at the
+     16 px root), so the larger box fills the space already reserved for
+     it and no label text moves. The switch keeps its own pill geometry.
+     The POS source control is NOT affected: its input is a 1x1 visually
+     hidden radio behind a 143x48 label, which is already correct. */
+  .form-check-input:not(.qj-radio-set__input) {
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: 0;
+  }
+  .form-switch .form-check-input:not(.qj-radio-set__input) {
+    width: 2.75rem;
+    height: 1.5rem;
+  }
+}
+
+@media (min-width: 1600px) {
+  .qj-container, .qj-ops .container-fluid { max-width: var(--qj-shell-max); margin-inline: auto; }
+}
+
+
+/* =============================================================================
+   18 · PRINT
+   ==========================================================================
+   The receipt is a financial document: its geometry is set by
+   app/services/receipt.py and staff/receipt.html and is NOT touched here. */
+
+@media print {
+  body::before { display: none !important; }
+  .qj-sidebar, .qj-ops__topbar, .qj-topnav, .qj-footer, .qj-bottombar,
+  .qj-toasts, .qj-fab, .qj-page-head__actions { display: none !important; }
+  .qj-glass, .card, .qj-kpi, .qj-surface, .modal-content, .qj-kot {
+    background: #fff !important;
+    box-shadow: none !important;
+    border-color: #ccc !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}

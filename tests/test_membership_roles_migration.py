@@ -341,7 +341,7 @@ def test_fresh_database_gets_the_columns_and_no_rows(scratch):
     # check_consistency() reads organization_memberships through the ORM, so
     # the database must be at head for the model and the schema to agree.
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert org.check_consistency() == []
 
 
@@ -407,7 +407,7 @@ def test_existing_installation_backfill_changes_nothing_but_the_roles(scratch):
     # Every assertion above is O3.3's own, checked at O3. Only this last one
     # goes through the ORM, which needs the database at head (see S1).
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert org.check_consistency() == []
 
 
@@ -561,9 +561,9 @@ def _problems_except_r9():
 def repair_world(scratch):
     """The real migrations to head (O1 creates the local organization and
     branch), then an enrolled repair actor in that database."""
-    upgrade()
+    upgrade(revision=S1)
     _, branch = org.local_organization_and_branch()
-    actor = make_user(username="fixer", email="fixer@example.com", role=Role.ADMIN, staff_approved=False)
+    actor = make_user(enroll=False, username="fixer", email="fixer@example.com", role=Role.ADMIN, staff_approved=False)
     membership = org.add_member(actor)
     org.assign_branch(membership, branch)
     assert _problems_except_r9() == []
@@ -577,7 +577,7 @@ def _audit_actors(event):
 
 def test_repair_r2_add_member_then_assign_branch(repair_world):
     actor, branch = repair_world
-    cook = make_user(username="cook", email="cook@example.com", role=Role.STAFF, staff_approved=False)
+    cook = make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF, staff_approved=False)
     assert any(p.startswith("R2") for p in _problems_except_r9())
     membership = org.add_member(cook, actor=actor)
     org.assign_branch(membership, branch, actor=actor)
@@ -588,7 +588,7 @@ def test_repair_r2_add_member_then_assign_branch(repair_world):
 
 def test_repair_r7_active_membership(repair_world):
     actor, branch = repair_world
-    cook = make_user(username="cook", email="cook@example.com", role=Role.STAFF)
+    cook = make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF)
     membership = org.add_member(cook, actor=actor)
     assert any(p.startswith("R7") for p in _problems_except_r9())
     org.assign_branch(membership, branch, actor=actor)
@@ -601,7 +601,7 @@ def test_repair_r7_revoked_membership(repair_world, role):
     revoked assignment row; the membership's revoked_at/revoked_by_id become
     the repair's (the audit log keeps both revocations)."""
     actor, branch = repair_world
-    user = make_user(username="lonely", email="lonely@example.com", role=role)
+    user = make_user(enroll=False, username="lonely", email="lonely@example.com", role=role)
     membership = org.add_member(user, actor=actor)
     org.revoke_membership(membership, actor=actor)
     assert any(p.startswith("R7") and "(revoked)" in p for p in _problems_except_r9())
@@ -622,7 +622,7 @@ def test_repair_r7_revoked_membership(repair_world, role):
 
 def test_repair_r8_revoke_assignment(repair_world):
     actor, branch = repair_world
-    cook = make_user(username="cook", email="cook@example.com", role=Role.STAFF)
+    cook = make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF)
     membership = org.add_member(cook, actor=actor)
     assignment = org.assign_branch(membership, branch, actor=actor)
     db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', revoked_at = :t "
@@ -639,7 +639,7 @@ def test_repair_r8_revoke_assignment(repair_world):
 
 def test_backfill_verification_catches_wrong_roles_changed_rows_and_orphans(scratch):
     _small_o2()
-    upgrade()
+    upgrade(revision=S1)
     before = _lifecycle()
     admin_membership = _membership_id("r_admin")
     with db.engine.connect() as conn:
@@ -697,7 +697,7 @@ def test_one_alter_table_per_table_each_way_and_nothing_else_changes(scratch):
 def test_downgrade_and_reupgrade_recompute_identical_roles(scratch):
     _small_o2()
     _revoke_membership("r_cook", by=_user_id("r_admin"))
-    upgrade()          # head: create_admin() below enrols through the ORM
+    upgrade(revision=S1)          # head: create_admin() below enrols through the ORM
     create_admin(RegistrationInput(username="later", email="later@example.com", password=PASSWORD,
                                    password_confirm=PASSWORD))   # enrolled at head, with its role
     _release()
@@ -712,7 +712,7 @@ def test_downgrade_and_reupgrade_recompute_identical_roles(scratch):
     assert _lifecycle() == lifecycle            # revoked stays revoked; nothing else changes
     assert _snapshot(others) == others_before
 
-    upgrade()
+    upgrade(revision=S1)
     assert _version() == S1
     assert (_rows("SELECT * FROM organization_memberships ORDER BY id"),
             _rows("SELECT * FROM branch_assignments ORDER BY id")) == full_rows
@@ -839,7 +839,7 @@ def test_mysql_role_checks_are_enforced_and_removed_atomically(scratch):
     _small_o2()
     constraints_o2 = _rows("SELECT TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE FROM information_schema."
                            "TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() ORDER BY 1, 2")
-    upgrade()
+    upgrade(revision=S1)
     assert db.engine.dialect.name == "mysql"
     assert _mysql_checks() == [("branch_assignments", "ck_branch_assignments_branch_role"),
                                ("organization_memberships", "ck_organization_memberships_organization_role")]
@@ -864,9 +864,21 @@ def test_mysql_role_checks_are_enforced_and_removed_atomically(scratch):
                 conn.rollback()
         for target, values in accepted.items():
             table, column = target.split(".")
+            # One row at a time, not every row. ``uq_organization_memberships_one_owner``
+            # -- added by this same S1 migration -- allows a single Owner per
+            # organization, so setting *every* membership to 'owner' trips that
+            # unique index instead of the CHECK this test is about, which is
+            # how this line failed the first time it ran on MySQL with S1
+            # applied. Scoping the write to one row keeps the CHECK the only
+            # constraint under test, and the assertion reads that exact row
+            # rather than a DISTINCT over the table.
+            row_id = conn.execute(sa.text(f"SELECT MIN(id) FROM {table}")).scalar()
+            assert row_id is not None, f"{table} has no rows, so this proves nothing"
             for value in values:
-                conn.execute(sa.text(f"UPDATE {table} SET {column} = :v"), {"v": value})
-                assert conn.execute(sa.text(f"SELECT DISTINCT {column} FROM {table}")).scalars().all() == [value]
+                conn.execute(sa.text(f"UPDATE {table} SET {column} = :v WHERE id = :i"),
+                             {"v": value, "i": row_id})
+                assert conn.execute(sa.text(f"SELECT {column} FROM {table} WHERE id = :i"),
+                                    {"i": row_id}).scalar() == value
                 conn.rollback()
     downgrade(revision=O2)
     assert _mysql_checks() == []
@@ -881,7 +893,7 @@ def test_mysql_migrated_and_model_checks_are_identical(scratch):
     exact-value rule."""
     _mysql_only()
     _small_o2()
-    upgrade()
+    upgrade(revision=S1)
     query = ("SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS "
              "WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME IN "
              "('ck_organization_memberships_organization_role', 'ck_branch_assignments_branch_role') "

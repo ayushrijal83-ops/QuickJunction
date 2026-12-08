@@ -1,5 +1,31 @@
 # Architecture — Milestone 09
 
+> **Historical design document (INT-005, reviewed 2026-11-20).** This describes
+> the architecture **as of Milestone 09**. It is deliberately not rewritten: the
+> record of what was designed, and why, is its value.
+>
+> Two statements in it are no longer true of the system as a whole, and are
+> corrected here rather than in place:
+>
+> * **"No LLM, no external API"** (the recommendation-engine section) described
+>   the recommendation design, which is still true of *that* feature — it is
+>   deterministic and uses no model. But the application does now contain a
+>   **local Qwen model** (`app/services/local_llm.py`, offline, no key) for
+>   explanations, and since DC8 a **cloud Gemini integration**
+>   (`app/services/ai_provider.py`) for the Owner/Admin business assistant. See
+>   `docs/AI.md` and the AI section of `docs/SECURITY.md`.
+> * **The structural work since M09 is not described here**: the payment ledger
+>   (M7.5.x) as the sole authoritative financial writer; the local
+>   organization/branch/installation identity (O1); organization membership and
+>   branch assignments (O2/O3); and membership-based authorization — the
+>   permission catalogue, the role policy and the single `app/services/access.py`
+>   entry point that routes and services both authorize through (AUTH-006–019).
+>
+> For the current architecture, read `docs/STATUS.md` for the shape and
+> `docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md` for what each part is
+> required to do.
+
+
 Status: foundation (M01), auth/authorization/CSRF/audit core (M02), the
 menu data layer and menu-management surface (M03), cart, checkout, order
 placement, and order history (M04), staff order management and the status

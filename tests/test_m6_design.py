@@ -52,7 +52,48 @@ def test_guest_pages_get_the_customer_design_system(client, db):
     for url in GUEST_PAGES:
         page = get(client, url)
         assert is_site(page), url
-        assert 'data-bs-theme="dark"' in page and "js/theme.js" not in page and "data-theme-toggle" not in page, url
+
+
+def test_the_customer_shell_opens_dark_and_can_be_switched(client, db):
+    """**Changed by the UI redesign (2026-11-21), and changed deliberately.**
+
+    M6.1 built the customer site dark-only: no `theme.js`, no switcher, the
+    attribute hard-coded to dark. The owner's redesign direction requires
+    both themes on every template, so the contract is now *stronger* rather
+    than looser -- the shell must still OPEN dark, keeping the approved
+    Obsidian identity as the first impression, and must additionally offer
+    the switcher and carry the pre-paint script so a returning visitor
+    never sees a flash of the theme they did not choose.
+    """
+    for url in GUEST_PAGES:
+        page = get(client, url)
+        # Opens dark: the server-rendered default, used when nothing is saved.
+        assert 'data-bs-theme="dark"' in page, url
+        # Pre-paint application, told which default this shell wants.
+        assert "js/theme.js" in page, url
+        assert 'data-default-theme="dark"' in page, url
+        # And a real control to change it.
+        assert "data-theme-toggle" in page, url
+
+
+def test_the_customer_light_theme_is_actually_defined(client, db):
+    """A switcher that resolves to no tokens is worse than no switcher.
+
+    The light twin is defined in the design system, not in site.css, so it
+    is asserted where it lives. The selector matters: `data-bs-theme` is on
+    `<html>`, so the site tokens must be selected through the root --
+    writing `body.qj-site[data-bs-theme="light"]` matches nothing, which is
+    exactly what the first attempt did.
+    """
+    assert req(client, "get", "/static/css/qj-ui.css").status_code == 200
+    ui = (Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "qj-ui.css").read_text(encoding="utf-8")
+    assert '[data-bs-theme="light"] body.qj-site {' in ui, "no customer light theme"
+    assert "body.qj-site[data-bs-theme=" not in ui, (
+        "the attribute is on <html>, so a body-anchored selector never matches"
+    )
+    # The hero sits on a photograph under a dark scrim in BOTH themes, so
+    # its type must not follow --qj-ink into the light theme.
+    assert ".qj-site .qj-hero h1," in ui
 
 
 def test_customer_pages_get_the_customer_design_system(app, db):

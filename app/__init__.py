@@ -1,4 +1,4 @@
-"""Quick Junction application factory.
+"""TAVORA application factory.
 
 Assembly order matters: configuration is resolved and validated before any
 extension or handler is attached, so a bad environment fails at startup
@@ -11,6 +11,17 @@ from datetime import datetime
 
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
+
+#: The application's version, in code (PRODUCTION_READINESS R1 — "version in
+#: code and admin view"). Deliberately **not** served by ``/health``, which
+#: answers one question and reveals nothing; it is shown on the admin
+#: organization page and in the token-gated readiness payload, both of which
+#: already require authority to read.
+#:
+#: Kept here rather than read from package metadata so it is available with
+#: no install step, and so a deployment cannot report a version that does
+#: not match the code it is running.
+__version__ = "1.0.0-dc11"
 
 from app.cli import register_cli
 from app.extensions import csrf, db, migrate
@@ -85,10 +96,11 @@ def create_app(config_name: str | None = None) -> Flask:
     # session only -- it touches no database row and grants no authority, so
     # a tampered cookie can at worst show a wrong number on a badge.
     #
-    # restaurant is the installed restaurant's identity (M5); "Quick Junction"
+    # restaurant is the installed restaurant's identity (M5); "TAVORA"
     # in templates is the software. One cached read per request
     # (app/services/restaurant.py).
     def _template_globals() -> dict:
+        from app.services.branding import has_logo
         from app.services.restaurant import get_restaurant
         from app.utils.cart import get_cart
 
@@ -98,7 +110,25 @@ def create_app(config_name: str | None = None) -> Flask:
                 total += int(quantity)
             except (TypeError, ValueError):
                 continue
-        return {"current_user": get_current_user(), "cart_count": total, "restaurant": get_restaurant()}
+        user = get_current_user()
+
+        def can(permission: str) -> bool:
+            """INT-002: navigation from the same source that gates the
+            routes -- the resolved membership permissions
+            (``app.services.access.holds``, memoised per request). Display
+            convenience only: every route still enforces server-side."""
+            from app.services.access import holds
+            from app.utils.permissions import Permission
+
+            try:
+                return holds(user, Permission(permission))
+            except ValueError:
+                return False
+
+        return {"current_user": user, "cart_count": total, "restaurant": get_restaurant(),
+                # UX-002: one filesystem check per request, so the header
+                # and the receipt both know whether to show the logo.
+                "has_logo": has_logo(), "can": can}
 
     app.context_processor(_template_globals)
 

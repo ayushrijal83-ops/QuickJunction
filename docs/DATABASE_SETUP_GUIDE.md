@@ -1,6 +1,6 @@
-# Quick Junction — Database Setup Guide (Windows 11)
+# TAVORA — Database Setup Guide (Windows 11)
 
-This guide takes a **completely fresh Windows 11 computer** to a running Quick Junction
+This guide takes a **completely fresh Windows 11 computer** to a running TAVORA
 installation with its own MySQL database. It is written for someone who has never set
 up MySQL before. Follow the sections in order.
 
@@ -17,10 +17,10 @@ After this guide you will have:
 ```text
 Windows 11
    │
-   ├── Python 3.11 (or 3.10)          the language Quick Junction is written in
+   ├── Python 3.11 (or 3.10)          the language TAVORA is written in
    ├── MySQL Server 8                 the database server (runs as a Windows service)
    │
-   └── Quick Junction folder
+   └── TAVORA folder
          ├── .venv                    private copy of the Python libraries
          ├── .env                     your local settings (database password lives here)
          │
@@ -42,15 +42,15 @@ This is a **development / local** installation. It is not a production deploymen
 | --- | --- | --- | --- |
 | Windows 11 | **REQUIRED** | any edition | the scripts are Windows batch files |
 | Python | **REQUIRED** | **3.11 or 3.10** (64-bit) | `requirements.txt` pins numpy 1.24.3, scipy 1.15.3 and scikit-learn 1.7.2, which need Python 3.10 or 3.11. **Python 3.12, 3.13 and newer will NOT work.** |
-| MySQL Server | **REQUIRED** | **8.0** (tested: 8.0.46) — see note | stores all Quick Junction data |
+| MySQL Server | **REQUIRED** | **8.0** (tested: 8.0.46) — see note | stores all TAVORA data |
 | Internet connection | **REQUIRED** (during setup) | — | `pip` downloads about 100 MB of Python packages |
 | Git | OPTIONAL | any | only if you clone the repository instead of copying the folder |
 | MySQL Workbench | OPTIONAL | any | a graphical tool to look inside the database; not needed by the scripts |
-| MySQL Shell | NOT REQUIRED | — | Quick Junction never uses it |
-| Connectors (ODBC, .NET, J, Python connector) | NOT REQUIRED | — | Quick Junction uses its own driver, **PyMySQL**, installed by `pip` |
+| MySQL Shell | NOT REQUIRED | — | TAVORA never uses it |
+| Connectors (ODBC, .NET, J, Python connector) | NOT REQUIRED | — | TAVORA uses its own driver, **PyMySQL**, installed by `pip` |
 | AI model files (`models/`) + `requirements-ai.txt` | OPTIONAL | — | only for the AI explanation page; everything else works without them (README section 9) |
 
-> **About the MySQL version.** Quick Junction was built and tested on **MySQL 8.0.46**.
+> **About the MySQL version.** TAVORA was built and tested on **MySQL 8.0.46**.
 > MySQL 8.0 reached end of life in April 2026 (8.0.46 is its final release), so the
 > MySQL download page may now offer **MySQL 8.4 LTS** first. 8.4 uses the same default
 > login method and SQL features the project relies on, and the setup script verifies
@@ -109,8 +109,8 @@ the wording may vary.
 | --- | --- | --- |
 | Data Directory | keep the default | REQUIRED (default is fine) |
 | Type and Networking → Config type | **Development Computer** | recommended |
-| TCP/IP | ✅ enabled, **Port 3306** | **REQUIRED** — Quick Junction connects over TCP to 127.0.0.1:3306 |
-| X Protocol port (33060) | leave as shown | NOT used by Quick Junction |
+| TCP/IP | ✅ enabled, **Port 3306** | **REQUIRED** — TAVORA connects over TCP to 127.0.0.1:3306 |
+| X Protocol port (33060) | leave as shown | NOT used by TAVORA |
 | Open Windows Firewall ports for network access | **untick** | not needed for a local installation (see section 18) |
 | Accounts and Roles → root password | choose a **strong password** and **write it down** | **REQUIRED** — the setup script asks for it once |
 | Add user accounts | skip | the setup script creates `qj_user` for you |
@@ -133,7 +133,7 @@ If you downloaded 8.0 from the Archives, the package is **MySQL Installer**:
    for network access".
 3. **Authentication Method**: choose **"Use Strong Password Encryption for
    Authentication (RECOMMENDED)"**. Do **not** choose "Legacy Authentication" —
-   Quick Junction does not need it.
+   TAVORA does not need it.
 4. **Accounts and Roles**: set the **root password** (write it down). Skip "MySQL User
    Accounts" — the setup script creates the application account.
 5. **Windows Service**: ✅ Configure as a Windows Service, service name **MySQL80**,
@@ -146,15 +146,15 @@ If you downloaded 8.0 from the Archives, the package is **MySQL Installer**:
 
 | Setting | Recommended value | Why |
 | --- | --- | --- |
-| MySQL Server port | **3306** | Quick Junction's default (`.env.example`, `DATABASE_URL`) |
+| MySQL Server port | **3306** | TAVORA's default (`.env.example`, `DATABASE_URL`) |
 | Host the application uses | **127.0.0.1** | the setup script and `.env` use TCP loopback |
 | Authentication | **Strong password encryption** (`caching_sha2_password`, the MySQL 8 default) | works with PyMySQL; tested on 8.0.46 |
-| Windows Service | **enabled** (MySQL80 / MySQL84) | MySQL must be running for Quick Junction to start |
+| Windows Service | **enabled** (MySQL80 / MySQL84) | MySQL must be running for TAVORA to start |
 | Start at system startup | **enabled** | avoids "Can't connect" after every reboot |
 | Firewall port for network access | **not opened** | nothing outside your PC needs to reach MySQL |
 | `root` account | created during installation, strong password | used **only once**, by the setup script, to create the database and application account |
-| Application account | **`qj_user`**, created by the setup script | what Quick Junction logs in as every day |
-| Database | **`quick_junction`**, utf8mb4, created by the setup script | Quick Junction's data |
+| Application account | **`qj_user`**, created by the setup script | what TAVORA logs in as every day |
+| Database | **`quick_junction`**, utf8mb4, created by the setup script | TAVORA's data |
 
 ---
 
@@ -205,7 +205,7 @@ EXIT;
 
 ---
 
-## 7. Get the Quick Junction project
+## 7. Get the TAVORA project
 
 **Option A — Git clone** (needs Git):
 
@@ -247,7 +247,7 @@ The optional AI packages are in `requirements-ai.txt`; skip them unless you also
 
 ## 9. Configure environment variables (`.env`)
 
-Quick Junction reads its settings from a file called **`.env`** in the project folder.
+TAVORA reads its settings from a file called **`.env`** in the project folder.
 The setup script creates it from `.env.example` and fills in the database line and a
 random `SECRET_KEY`. **`.env` is ignored by Git and must never be committed.**
 
@@ -278,7 +278,7 @@ it never needs encoding. If you set your own, encode it with:
 ```
 
 > A variable already set in the Windows environment wins over the same line in `.env`.
-> If Quick Junction seems to ignore your `.env`, see troubleshooting item M.
+> If TAVORA seems to ignore your `.env`, see troubleshooting item M.
 
 ---
 
@@ -346,7 +346,7 @@ executes `CREATE`/`ALTER`/`DROP`/`LOCK TABLES` at runtime, and `SELECT ... FOR U
 `SELECT`, not a table lock. `qj_migrator` needs `CREATE/ALTER/DROP/INDEX/REFERENCES`
 for `flask db upgrade`'s schema changes, *and* keeps `SELECT/INSERT/UPDATE/DELETE`
 because several migrations back-fill or clean up data as part of a schema change —
-e.g. `7c4e1a9b52d3` grandfathers pre-existing staff accounts with an `UPDATE`, and
+e.g. `b7d1f4a9c382` grandfathers pre-existing staff accounts with an `UPDATE`, and
 several others `DELETE` rows that would violate a widened `CHECK` constraint. Nothing
 outside `quick_junction` for either account, and no server-wide rights such as
 `CREATE USER`, `GRANT` or `FILE`. Both host forms exist because MySQL treats
@@ -374,7 +374,7 @@ still works with the narrowed account.
 
 ## 11. Run database migrations
 
-Quick Junction never creates tables by hand. Its schema lives in **migration files**:
+TAVORA never creates tables by hand. Its schema lives in **migration files**:
 
 ```text
 migrations\versions\*.py   (11 files, oldest → newest)
@@ -413,7 +413,7 @@ Check where the database is, and what the newest migration in the project is:
 ```
 
 Both must print the same revision. At the time of writing the head is
-**`f3a6d9b2e8c5`** ("add kitchen preparation timestamps to orders"). The full chain,
+**`b7d1f4a9c382`** ("add kitchen preparation timestamps to orders"). The full chain,
 from empty:
 
 ```text
@@ -421,21 +421,21 @@ abf997064564  users and audit_logs
 8d5ba0171efe  menu data layer (+ CHECK constraints)
 d8f3bfd0e2a9  cart / orders
 38297b707b89  audit events for order status
-2d9f3b20045f  users.session_version (session revocation)
-7c4e1a9b52d3  users.staff_approved
+b7d1f4a9c382  users.session_version (session revocation)
+b7d1f4a9c382  users.staff_approved
 b5e2f8c41a07  restaurant tables, reservations, order source, cancellation
 c3a9d7e21f58  payments
 d7f1e3a9c2b4  tax and discount pricing (seeds pricing_settings: tax 13%, staff cap 20%)
 e5b8c1d4f7a2  inventory and stock movements
-f3a6d9b2e8c5  kitchen preparation timestamps        ◄ head
+b7d1f4a9c382  kitchen preparation timestamps        ◄ head
 ```
 
-> Never delete or edit files in `migrations\`. Never create Quick Junction tables by
+> Never delete or edit files in `migrations\`. Never create TAVORA tables by
 > hand — Alembic would not know about them.
 
 ### 11.1 O3.3 membership-role migration: refusals and recovery
 
-Migration `9a3e6c1d7b54` (O3.3) adds `organization_memberships.organization_role`
+Migration `b7d1f4a9c382` (O3.3) adds `organization_memberships.organization_role`
 and `branch_assignments.branch_role` and fills them from each account's role.
 It **checks the organization data first and refuses, changing nothing**, if
 anything is inconsistent. It never repairs, inserts, deletes or reactivates a
@@ -443,7 +443,7 @@ membership or assignment, and it never drops a column it finds already there.
 
 **Before the upgrade (every time):**
 
-1. Stop Quick Junction.
+1. Stop TAVORA.
 2. Take a backup and verify it -- MySQL: `scripts/backup_database.py` (§19);
    SQLite (development only): copy the database file while the app is stopped.
 3. On the **current** release, run `flask organization members` as a
@@ -552,7 +552,7 @@ snapshot queries from "Before the upgrade" must return exactly what you saved.
 | Clean O2 | `4f1d8b2c6a90` | none | -- | Fix the cause of the error and run `flask db upgrade` again |
 | X (second ALTER failed) | `4f1d8b2c6a90` | `organization_role` only | all NULL | See below |
 | Y (backfill or its check failed) | `4f1d8b2c6a90` | both | all NULL | See below |
-| **Done** | `9a3e6c1d7b54` | both | filled | The migration finished. **Never drop anything by hand.** To go back, use `flask db downgrade 4f1d8b2c6a90` |
+| **Done** | `b7d1f4a9c382` | both | filled | The migration finished. **Never drop anything by hand.** To go back, use `flask db downgrade 4f1d8b2c6a90` |
 | Anything else (a value is not NULL at the old version, a CHECK without its column, the snapshot differs) | -- | -- | -- | **Do not drop anything.** Restore the verified backup |
 
 For **X or Y**:
@@ -578,7 +578,7 @@ backup and run `flask db upgrade`.
 
 `flask db downgrade 4f1d8b2c6a90` removes `branch_role` and then
 `organization_role`. If it fails after the first, the version is still
-`9a3e6c1d7b54` with one column gone, and the O3.3 release cannot run. Run the
+`b7d1f4a9c382` with one column gone, and the O3.3 release cannot run. Run the
 same downgrade again: it skips the table that is already done and finishes
 the other. It refuses, dropping nothing, if a column and its CHECK disagree
 or if an `owner` or `manager` role is stored (those cannot be recomputed) --
@@ -594,7 +594,7 @@ The quickest complete check (connection, head, tables, constraints, application 
 .\.venv\Scripts\python scripts\db_setup.py verify
 ```
 
-Expected: a list of `[OK]` lines ending in `SUCCESS: the Quick Junction database is
+Expected: a list of `[OK]` lines ending in `SUCCESS: the TAVORA database is
 verified.` It checks that:
 
 - `qj_user` (the runtime account) can log in to `quick_junction`;
@@ -636,10 +636,10 @@ upgrade` (or `scripts\db_setup.py setup`) creates it. To see it:
 Expected (your UUIDs differ):
 
 ```text
-Organization:       Quick Junction
+Organization:       TAVORA
   Public ID:        17daf2d6-2112-4a55-99e4-30919d6209b1
   HQ ID:            not linked
-Branch:             Quick Junction
+Branch:             TAVORA
   Public ID:        27062fd3-4dbc-42f5-82aa-37385581f8fa
   HQ ID:            not linked
 Installation ID:    a7b9a239-0861-4a33-aac2-c0f717c1779b
@@ -682,7 +682,7 @@ On a fresh copy without `models\`, 725 tests are collected and all pass except s
 
 ---
 
-## 13. Start Quick Junction
+## 13. Start TAVORA
 
 ```powershell
 cd D:\QuickJunction
@@ -699,7 +699,7 @@ The first lines of the log should **not** contain *"DATABASE_URL connects as MyS
 
 ## 14. First login / admin setup
 
-Quick Junction has three sign-in pages: customers at `/login`, staff at `/login/staff`,
+TAVORA has three sign-in pages: customers at `/login`, staff at `/login/staff`,
 administrators at `/login/admin`.
 
 - **Customers** register themselves at `/register`.
@@ -745,7 +745,7 @@ leaves no audit record.
 ## 15. Troubleshooting
 
 > **`flask db upgrade` stops with "O3.3 membership-role migration refused" or an
-> R9 message, or fails part-way through `9a3e6c1d7b54`:** follow §11.1. Do not
+> R9 message, or fails part-way through `b7d1f4a9c382`:** follow §11.1. Do not
 > drop columns or edit membership rows by hand.
 
 **A. "mysql is not recognized as the name of a cmdlet…"**
@@ -858,14 +858,14 @@ put in a URL, so it may contain anything.
 [ ] MySQL Server 8 installed, port 3306, root password written down
 [ ] MySQL service running and set to start automatically
 [ ] MySQL verified (mysql -u root -p  →  SHOW DATABASES;)
-[ ] Quick Junction copied or cloned (run.py is in the folder)
+[ ] TAVORA copied or cloned (run.py is in the folder)
 [ ] Virtual environment created (.venv)          ← setup_quick_junction.bat
 [ ] Dependencies installed (requirements.txt)    ← setup_quick_junction.bat
 [ ] .env configured                              ← setup_quick_junction.bat
 [ ] Database quick_junction created              ← setup_quick_junction.bat
 [ ] Application user qj_user created             ← setup_quick_junction.bat
 [ ] Migrations completed                         ← setup_quick_junction.bat
-[ ] Migration head verified (f3a6d9b2e8c5)       ← setup_quick_junction.bat
+[ ] Migration head verified (b7d1f4a9c382)       ← setup_quick_junction.bat
 [ ] Application starts (.venv\Scripts\python run.py)
 [ ] Browser login works (http://127.0.0.1:5000)
 ```
@@ -878,7 +878,7 @@ put in a URL, so it may contain anything.
   more than basic Latin).
 - **ORM:** SQLAlchemy 2 through Flask-SQLAlchemy; all queries are parameterised.
 - **Driver:** PyMySQL (`mysql+pymysql://` in `DATABASE_URL`).
-- **Migrations:** Alembic through Flask-Migrate (`migrations\`), 11 revisions, one head.
+- **Migrations:** Alembic through Flask-Migrate (`migrations\`), 25 revisions, one head.
 - **14 tables, in groups:**
   - accounts and security — `users`, `audit_logs`;
   - menu and inventory — `categories`, `menu_items`, `ingredients`,
@@ -905,7 +905,7 @@ Full details: `docs/DATABASE.md` and `docs/MYSQL_SETUP_HANDOFF.md` (section 10).
 ## 18. Security notes
 
 - **Do not use MySQL `root` as the application account.** `root` can drop every
-  database on the server. Quick Junction logs a warning when `DATABASE_URL` uses root,
+  database on the server. TAVORA logs a warning when `DATABASE_URL` uses root,
   and refuses to start with `APP_ENV=production`. The setup script always uses
   `qj_user`.
 - **Use the dedicated `qj_user` account** with privileges on `quick_junction` only.
@@ -919,7 +919,7 @@ Full details: `docs/DATABASE.md` and `docs/MYSQL_SETUP_HANDOFF.md` (section 10).
   for `qj_user`. Give `root` a strong password too.
 - **Keep MySQL updated** with security releases for your version line.
 - **Do not expose port 3306.** Leave "open firewall port for network access" unticked;
-  Quick Junction connects over `127.0.0.1` and nothing else needs the port.
+  TAVORA connects over `127.0.0.1` and nothing else needs the port.
 
 ---
 
@@ -1222,7 +1222,7 @@ Run against a real MySQL 8.0.46 server, entirely inside disposable
 real `quick_junction` database nor its data were touched at any point):
 
 1. Applied the full migration chain to `quick_junction_test` (head
-   `c2d5f8a1b3e6`, 19 tables) and populated it with representative data:
+   `b7d1f4a9c382`, 19 tables) and populated it with representative data:
    `scripts/seed_demo.py`'s usual 3 categories, 18 menu items, 3 accounts,
    6 tables, plus one real order placed through `app.services.orders.checkout`
    (so `orders` and `order_items` were populated through the actual

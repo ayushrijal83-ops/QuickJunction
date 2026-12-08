@@ -37,7 +37,7 @@ _MIGRATION = importlib.import_module("migrations.versions.9a3e6c1d7b54_add_membe
 
 @pytest.fixture
 def boss(installation_identity):
-    return make_user(username="boss", email="boss@example.com", password=PASSWORD, role=Role.ADMIN)
+    return make_user(enroll=False, username="boss", email="boss@example.com", password=PASSWORD, role=Role.ADMIN)
 
 
 def _enroll(user, actor=None):
@@ -109,14 +109,15 @@ def test_seed_demo_stores_roles(app, installation_identity, monkeypatch):
     (Role.STAFF, True, False, (None, [BranchRole.STAFF])),           # inactive staff
 ])
 def test_add_member_and_assign_branch_derive_the_role(boss, role, approved, active, expected):
-    user = make_user(username="member1", email="member1@example.com", role=role, staff_approved=approved,
+    user = make_user(enroll=False, username="member1", email="member1@example.com", role=role, staff_approved=approved,
                      is_active=active)
+    _enroll(boss)              # DC1: the acting admin holds a real membership (AUTH-009 authorizes it)
     _enroll(user, actor=boss)
     assert _roles(user) == expected
 
 
 def test_reinstating_keeps_the_stored_roles(boss):
-    cook = make_user(username="cook", email="cook@example.com", role=Role.STAFF)
+    cook = make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF)
     for user in (boss, cook):
         membership, assignment = _enroll(user)
         before = _roles(user)
@@ -202,12 +203,12 @@ def test_model_and_migration_emit_the_same_exact_value_check_per_dialect(dialect
 
 def test_correctly_enrolled_members_are_consistent(boss):
     _enroll(boss)
-    _enroll(make_user(username="cook", email="cook@example.com", role=Role.STAFF), actor=boss)
+    _enroll(make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF), actor=boss)
     assert org.check_consistency() == []
 
 
 def test_consistency_reports_role_mismatches_and_an_owner(boss):
-    cook = make_user(username="cook", email="cook@example.com", role=Role.STAFF)
+    cook = make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF)
     boss_membership, boss_assignment = _enroll(boss)
     cook_membership, cook_assignment = _enroll(cook)
     sets = [("organization_memberships", "organization_role", "owner", boss_membership.id),
@@ -234,7 +235,7 @@ def test_consistency_reports_a_revoked_membership_without_an_assignment_row(boss
 
 def test_customer_member_is_reported_once_not_as_a_role_mismatch(boss):
     organization, _ = org.local_organization_and_branch()
-    diner = make_user(username="diner", email="diner@example.com", role=Role.CUSTOMER)
+    diner = make_user(enroll=False, username="diner", email="diner@example.com", role=Role.CUSTOMER)
     _enroll(boss)
     _db.session.execute(sa.text("INSERT INTO organization_memberships (organization_id, user_id, status, created_at)"
                                 " VALUES (:o, :u, 'active', CURRENT_TIMESTAMP)"),
@@ -245,16 +246,16 @@ def test_customer_member_is_reported_once_not_as_a_role_mismatch(boss):
 
 def test_cli_prints_the_stored_roles(app, boss):
     _enroll(boss)
-    _enroll(make_user(username="cook", email="cook@example.com", role=Role.STAFF), actor=boss)
+    _enroll(make_user(enroll=False, username="cook", email="cook@example.com", role=Role.STAFF), actor=boss)
     result = app.test_cli_runner().invoke(args=["organization", "members"])
     assert result.exit_code == 0, result.output
     out = result.output
     assert "boss  (account: admin, active)" in out
     assert "Membership:  active (organization role: admin)" in out
-    assert "Branch:      Quick Junction -- active (branch role: none)" in out
+    assert "Branch:      TAVORA -- active (branch role: none)" in out
     assert "Membership:  active (organization role: none)" in out
-    assert "Branch:      Quick Junction -- active (branch role: staff)" in out
-    assert "Stored organization and branch roles grant nothing yet." in out
+    assert "Branch:      TAVORA -- active (branch role: staff)" in out
+    assert "Workforce access follows the membership" in out   # DC1: the old "grant nothing yet" line is no longer true
 
 
 def test_cli_exits_1_on_a_role_mismatch(app, boss):
@@ -270,9 +271,23 @@ def test_cli_exits_1_on_a_role_mismatch(app, boss):
 # --- stored roles grant nothing -----------------------------------------------------------------------
 
 
-def test_membership_role_grant_maps_are_still_empty():
-    assert all(grants == frozenset() for grants in ORGANIZATION_ROLE_GRANTS.values())
-    assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
+def test_membership_role_grant_maps_are_populated_since_auth_007():
+    """**Before AUTH-007:** both maps were empty, so storing a role (O3.3)
+    could not grant anything -- which is what this file's "stored roles grant
+    nothing" section proved.
+
+    **After AUTH-007 (D-AUTH-02):** the maps mirror the approved O3.5 policy
+    and are the only source of a permission. What O3.3 still guarantees, and
+    what the test below now states, is narrower and still true: *storing* a
+    role changes no permission by itself, because the context this module's
+    enrollment path produces carries no membership role at all.
+
+    Parity between these maps and the policy is pinned in
+    tests/test_permission_resolution.py (both directions, per role)."""
+    assert set(ORGANIZATION_ROLE_GRANTS) == set(OrganizationRole)
+    assert set(BRANCH_ROLE_GRANTS) == set(BranchRole)
+    assert all(grants and type(grants) is frozenset for grants in ORGANIZATION_ROLE_GRANTS.values())
+    assert all(grants and type(grants) is frozenset for grants in BRANCH_ROLE_GRANTS.values())
 
 
 ACCOUNT_STATES = [  # role, staff_approved, is_active, eligible under the approved policy
@@ -286,18 +301,48 @@ ACCOUNT_STATES = [  # role, staff_approved, is_active, eligible under the approv
 
 
 @pytest.mark.parametrize("role, approved, active, eligible", ACCOUNT_STATES)
-def test_stored_roles_change_no_permission(boss, role, approved, active, eligible):
-    user = make_user(username="member1", email="member1@example.com", role=role, staff_approved=approved,
+def test_storing_a_role_changes_no_permission_by_itself(boss, role, approved, active, eligible):
+    """O3.3's guarantee, restated for AUTH-007.
+
+    **Before:** the enrolled account held its global role's compatibility
+    grants, and putting the stored roles into a context by hand added
+    nothing (the grant maps were empty), so "stored roles change no
+    permission" meant "the answer is unchanged either way".
+
+    **After (D-AUTH-02):** the membership role is the *only* source of a
+    permission, so the sentence splits in two, and both halves are pinned
+    here:
+
+    1. Writing the rows still changes nothing on its own: the context
+       ``auth_context_for_user`` produces is membership-blind, so it now
+       holds nothing at all -- not even the compatibility grants it used to.
+    2. A context that *does* carry the stored role holds that role's policy
+       set, and only while the account is eligible and (for a branch role)
+       the branch it is held at is known."""
+    user = make_user(enroll=False, username="member1", email="member1@example.com", role=role, staff_approved=approved,
                      is_active=active)
+    _enroll(boss)              # DC1: the acting admin holds a real membership (AUTH-009 authorizes it)
     _enroll(user, actor=boss)
     stored_org_role, stored_branch_roles = _roles(user)
     context = auth_context_for_user(user)
-    # The context does not read the stored roles ...
+
+    # 1. The context does not read the stored roles, and holds nothing.
     assert (context.organization_role, context.branch_role) == (None, None)
     assert context.is_eligible is eligible
-    expected = COMPATIBILITY_GRANTS[role] if eligible else frozenset()
-    assert permissions_for(context) == expected
-    # ... and even placed in a context by hand they add nothing.
-    with_roles = AuthContext(user_id=user.id, global_role=role, is_active=active, staff_approved=approved,
-                             organization_role=stored_org_role, branch_role=stored_branch_roles[0])
-    assert permissions_for(with_roles) == expected
+    assert permissions_for(context) == frozenset()
+    assert COMPATIBILITY_GRANTS[role] or role is not Role.ADMIN     # the map itself is untouched evidence
+
+    # 2. Carrying the stored role, with the branch it was assigned at.
+    def built(**extra):
+        return AuthContext(user_id=user.id, global_role=role, is_active=active, staff_approved=approved,
+                           organization_role=stored_org_role, branch_role=stored_branch_roles[0], **extra)
+
+    if stored_org_role is not None:
+        granted = ORGANIZATION_ROLE_GRANTS[stored_org_role]
+    else:
+        granted = BRANCH_ROLE_GRANTS[stored_branch_roles[0]]
+    assert permissions_for(built(organization_id=1, branch_id=1)) == (granted if eligible else frozenset())
+    # A branch role with no branch in the context holds nothing; an
+    # organization role is organization-wide and does not need one.
+    expected_without_branch = granted if (eligible and stored_org_role is not None) else frozenset()
+    assert permissions_for(built()) == expected_without_branch

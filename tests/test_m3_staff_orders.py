@@ -13,6 +13,7 @@ from decimal import Decimal
 import pytest
 from flask import g
 
+from app.utils.permissions import PermissionDenied
 from app.extensions import db as _db
 from app.models.audit_log import AuditEvent, AuditLog
 from app.models.order import Order, OrderSource, OrderStatus
@@ -128,7 +129,7 @@ def test_staff_and_admin_can_open_order_entry(app, menu, role):
 
 def test_service_refuses_a_customer_actor(menu, table):
     burger, _ = menu
-    with pytest.raises(CheckoutError):
+    with pytest.raises(PermissionDenied):  # DC1 (AUTH-009): an authorization refusal now (orders.manage)
         place_staff_order(user("alice"), {str(burger.id): 1}, "dine_in", table.id)
     assert orders() == [] and fresh(RestaurantTable, table.id).status == TableStatus.AVAILABLE
 
@@ -432,3 +433,87 @@ def test_customer_checkout_boundary_unchanged(app, menu, table):
     attempt(source="online")
     assert sorted(o.source.value for o in orders()) == ["online", "takeaway"]
     assert all(o.user_id == alice.id and o.table_id is None for o in orders())
+
+
+# =============================================================================
+# recovering from a refused order (2026-11-22)
+# =============================================================================
+# A cashier sets quantities, leaves the table unchosen, and presses
+# "Create order". The server refuses -- correctly, and writes nothing. The
+# route then re-rendered with `view=None`, and because the template gates
+# the submit on `view`, the basket came back intact but the button to
+# submit it did not. Mid-service, on the money path, the recovery was to
+# press "Review totals" again and work out why.
+#
+# The fix re-renders the same refusal with the priced view attached. These
+# tests pin both halves: the basket and the key come back, and nothing
+# about what the server accepts or writes has moved.
+
+
+def _refused_dine_in_without_a_table(client, burger):
+    """The commonest recoverable refusal there is."""
+    return req(client, "post", NEW, data=order_form({burger: 2}, table=None))
+
+
+def test_a_refused_order_returns_the_basket_and_the_create_key(staff, menu):
+    client, _ = staff
+    burger, _ = menu
+
+    response = _refused_dine_in_without_a_table(client, burger)
+    body = response.get_data(as_text=True)
+
+    assert response.status_code == 409
+    assert "Choose your table for a dine-in order." in body
+    # The basket survives...
+    assert f'name="qty_{burger.id}"' in body and 'value="2"' in body
+    # ...and so does the way to submit it.
+    assert 'name="action" value="create"' in body
+    assert "Create order" in body
+    # The refusal is priced, so the cashier can see what they are retrying.
+    assert "Current order" in body
+
+
+def test_a_refused_order_still_writes_absolutely_nothing(staff, menu):
+    """The button came back; the guarantee behind it must not have moved."""
+    client, _ = staff
+    burger, _ = menu
+
+    _refused_dine_in_without_a_table(client, burger)
+
+    assert orders() == []
+    assert _db.session.query(AuditLog).filter_by(event_type=AuditEvent.ORDER_CREATED).count() == 0
+    assert _db.session.query(AuditLog).filter_by(
+        event_type=AuditEvent.ORDER_CREATION_FAILED).count() == 1
+
+
+def test_retrying_a_refused_order_creates_exactly_one(staff, menu, table):
+    """The whole point of giving the key back. Pressing it after fixing the
+    table must place one order, not a second copy of a phantom first."""
+    client, _ = staff
+    burger, _ = menu
+
+    assert _refused_dine_in_without_a_table(client, burger).status_code == 409
+    retry = req(client, "post", NEW, data=order_form({burger: 2}, table=table))
+
+    assert retry.status_code == 302
+    placed = orders()
+    assert len(placed) == 1
+    assert placed[0].table_id == table.id
+    assert sum(line.quantity for line in placed[0].items) == 2
+
+
+def test_an_unavailable_item_still_withholds_the_create_key(staff, menu, table):
+    """`view.has_unavailable` is the other gate on that button, and it is
+    the one that should still hide it -- a refusal the cashier cannot fix
+    by retrying must not look retryable."""
+    client, _ = staff
+    burger, _ = menu
+    burger.is_available = False
+    _db.session.commit()
+
+    response = req(client, "post", NEW, data=order_form({burger: 1}, table=table))
+    body = response.get_data(as_text=True)
+
+    assert response.status_code == 409
+    assert 'name="action" value="create"' not in body
+    assert orders() == []

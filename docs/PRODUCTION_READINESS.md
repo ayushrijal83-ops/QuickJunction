@@ -1,4 +1,7 @@
-# Production Readiness — Go-Live Checklist
+# Production Readiness — Go-Live Checklist
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
 
 This is the **gate** a Quick Junction installation must pass before a real
 restaurant uses it. It is not a roadmap: it lists what must be true, the current
@@ -16,7 +19,7 @@ status, and the evidence required to mark an item READY.
 - Scope: one restaurant per installation. "1,000 customers" means 1,000
   registered customer accounts, **not** 1,000 concurrent users.
 
-Last reviewed: **2026-10-04**, release **v0.9.0** (audited prototype baseline) plus unreleased M1 (`flask create-admin`), M2 (Phase 1A security hardening), M3 (staff order entry), M4 (account security and staff onboarding) and M5 (menu & restaurant foundation), reviewed 2026-10-08. M7.2 (database backup/restore tooling) reviewed 2026-11-01. M7.3 (database privilege separation) reviewed 2026-11-02. M7.4 (inventory stock-reservation concurrency fix, commit `67bbb74`) shipped 2026-11-02; not reviewed here until the 2026-11-10 documentation reconciliation, since this checklist has no inventory/stock item for it to update — see `docs/PROJECT_PROGRESS.md` "M7.4" and `docs/STATUS.md` known issue #35. M7.5.4 (payment-ledger legacy-data reconciliation utility) reviewed 2026-11-05. M7.5.4.7 (retired the legacy payment-writer service) reviewed 2026-11-06. M7.5.4.9 (standing read-only payment-ledger integrity audit) and M7.5.5.1 (real-schema backup/restore/audit drill) reviewed 2026-11-10.
+Last reviewed: **2026-11-21** (DC15–DC17: S11 and O7 gained browser evidence; C2 and C6 were stale and are corrected — C6's pagination half is done, C2 is measured on both engines but cannot be judged without D-NFR-01. **Nothing became READY.**) Previously **2026-11-20** (INT-005 documentation reconciliation; the dated review notes below are kept as the record of each earlier pass). Originally **2026-10-04**, release **v0.9.0** (audited prototype baseline) plus unreleased M1 (`flask create-admin`), M2 (Phase 1A security hardening), M3 (staff order entry), M4 (account security and staff onboarding) and M5 (menu & restaurant foundation), reviewed 2026-10-08. M7.2 (database backup/restore tooling) reviewed 2026-11-01. M7.3 (database privilege separation) reviewed 2026-11-02. M7.4 (inventory stock-reservation concurrency fix, commit `67bbb74`) shipped 2026-11-02; not reviewed here until the 2026-11-10 documentation reconciliation, since this checklist has no inventory/stock item for it to update — see `docs/PROJECT_PROGRESS.md` "M7.4" and `docs/STATUS.md` known issue #35. M7.5.4 (payment-ledger legacy-data reconciliation utility) reviewed 2026-11-05. M7.5.4.7 (retired the legacy payment-writer service) reviewed 2026-11-06. M7.5.4.9 (standing read-only payment-ledger integrity audit) and M7.5.5.1 (real-schema backup/restore/audit drill) reviewed 2026-11-10.
 Overall: **NOT READY FOR PRODUCTION.**
 
 ---
@@ -33,9 +36,9 @@ Overall: **NOT READY FOR PRODUCTION.**
 | S6 | Dine-in abuse protection | READY (application) | M2: customer checkout is CUSTOMER-only and takeaway/online only; any `table_id` refused server-side; crafted-request tests incl. RESERVED and unknown tables (`tests/test_m2_security.py`, `docs/SECURITY.md` §18.2). M3: dine-in is created only through staff order entry (STAFF/ADMIN), which seats a table under a row lock; MySQL two-staff race test (`docs/SECURITY.md` §19) | Customer checkout cannot occupy tables; tests |
 | S7 | Reservation abuse protection | READY (application) | M2: `RESERVATION_ACTIVE_LIMIT` (default 2 active future CONFIRMED) under a `users`-row lock; MySQL race test passes 15/15 rounds × 5 runs and fails without the lock (`docs/SECURITY.md` §18.3) | Per-account cap enforced under concurrency (MySQL test) |
 | S8 | Secret management | NOT STARTED | `.env` file; production location and rotation undocumented | Secrets in a root-owned 0600 file outside the code tree; rotation procedure documented; no real credentials in comments |
-| S9 | Audit integrity | IN PROGRESS | M2: business change and audit row commit in one transaction (`commit_with`), failure-injection tests; independent auth events commit separately (`docs/SECURITY.md` §18.4). Retention job not started | Same-transaction audit for business events; retention job |
+| S9 | Audit integrity | **DONE** (2026-11-20) | M2: business change and audit row commit in one transaction (`commit_with`), failure-injection tests; independent auth events commit separately (`docs/SECURITY.md` §18.4). **Retention job delivered**: `flask audit retention`, dry-run by default, 90-day floor, security events retained longer, batched, the deletion itself audited in the same transaction so there can be no deletion without its explanation, CLI-only and unscheduled. Tests: `tests/test_audit_retention.py` | — |
 | S10 | Database privilege separation | IN PROGRESS | M7.3: `scripts/db_setup.py` (and `setup.ps1`) create a DML-only runtime account (`qj_user`: `SELECT, INSERT, UPDATE, DELETE`) and a separate migration account (`qj_migrator`: adds `CREATE, ALTER, DROP, INDEX, REFERENCES`), used via `MIGRATION_DATABASE_URL`. `migrations/env.py` connects with it when set, falling back to `DATABASE_URL` otherwise -- a pre-M7.3 installation is unaffected until `narrow-runtime` is run. Restoring a backup into a narrowed installation (needs `CREATE`, which `qj_user` no longer has) is handled by `restore_database.py --rotate-migration-credentials`: an admin-mediated one-time `qj_migrator` password, minted, used, and rotated away immediately after, every M7.2 safety check unchanged. Proven in mocked unit tests (`tests/test_privilege_separation.py`, `tests/test_backup_restore.py`); the opt-in live-MySQL drill in `test_privilege_separation.py` (create both accounts, run the real migration chain as `qj_migrator`, prove `qj_user` DML succeeds and DDL is denied) has not yet been executed against a real server -- see that file's `privsep_live` fixture | The live drill run at least once against a real server; `--rotate-migration-credentials` exercised against real MySQL (today proven only by mocked tests) |
-| S11 | Security headers | IN PROGRESS | CSP (no inline script), `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `no-store` — tested; HSTS only when cookies are Secure | Verified on the deployed HTTPS stack; `Server` version header hidden |
+| S11 | Security headers | IN PROGRESS | CSP (no inline script), `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `no-store` — tested; HSTS only when cookies are Secure. **DC15 adds browser evidence** (2026-11-21): 23 pages rendered in Chrome across four roles, the admin console in both themes, with **zero console messages**, so the CSP blocks nothing the application needs — including `app/static/js/receipt.js` on the print page, the theme switch and the progressive-enhancement submit states. The anti-framing header was confirmed by being hit: an attempt to render a page inside a same-origin 390 px iframe was refused. A header string asserted in a test proves it is sent; only a browser proves it is honoured and that the policy is not quietly breaking a page | Verified on the deployed HTTPS stack; `Server` version header hidden |
 | S12 | CSRF | READY (application) | `CSRFProtect` app-wide; all state changes are POST forms; tested | Re-verify behind the reverse proxy |
 | S13 | Password hashing | READY (application) | Argon2id library defaults (`app/utils/security.py`); rehash on successful login (M2) | Re-verify on the production stack |
 | S14 | Dependency vulnerability scanning | IN PROGRESS | `pip-audit` in CI (M0): runtime clean; AI stack has 13 known advisories, re-checked in M2; AI stack now disabled by default and not needed by the core app (`docs/SECURITY.md` §18.9) | CI green on GitHub; AI stack disabled in production or advisories resolved; hash-locked requirements |
@@ -51,7 +54,7 @@ Overall: **NOT READY FOR PRODUCTION.**
 | D4 | Gunicorn | NOT STARTED | Documented in `run.py`, **not** in `requirements.txt` | Pinned; config file; worker count from Phase 5 measurements |
 | D5 | systemd | NOT STARTED | — | Service unit as a non-login user with hardening; restart on failure; survives reboot |
 | D6 | Production configuration | IN PROGRESS | `ProductionConfig` refuses debug, weak `SECRET_KEY`, SQLite, MySQL root; M2: `LLM_ENABLED` defaults to false, `TRUSTED_PROXY_COUNT` defaults to 0, `RESERVATION_ACTIVE_LIMIT` defaults to 2 | Production defaults reviewed (LLM off, log location, secure cookies) and documented |
-| D7 | Health / readiness checks | IN PROGRESS | `/health` liveness only | Readiness check covering DB, Redis and migration head; not public |
+| D7 | Health / readiness checks | **DONE** (2026-11-20) | `/health` liveness (public, reveals nothing) **and `/readyz`** (`app/routes/readiness.py`) checking the database, the **migration head against the head the code expects**, and Redis only when one is configured. **Not public**: gated on a `READINESS_TOKEN` compared in constant time and supplied in a header, not a query string. **Unset means absent, not open** — no token configured answers 404 exactly as an unknown path would, and so does a wrong token, so a caller learns nothing. Returns 503 when not ready. Tests: `tests/test_readiness.py` (24), including that nothing is disclosed without the token and that connection details never reach the body | Monitoring and alerting on the probe (D9) |
 | D8 | Logging | IN PROGRESS | Rotating `app.log` / `security.log` inside the code directory | Logs outside the code tree, rotated, request IDs |
 | D9 | Monitoring | NOT STARTED | — | Uptime check, error tracking, disk/CPU/memory, backup-job and certificate alerts — each alert tested once |
 | D10 | Admin bootstrap | READY (application) | M1: `flask create-admin` — interactive only, hidden password prompts, existing username/email/password rules, Argon2id, account + `admin_created` audit row in one transaction; `tests/test_create_admin.py` passes on SQLite and MySQL 8.0 | Re-verify once on the production stack during the first installation (O2) |
@@ -74,7 +77,7 @@ Overall: **NOT READY FOR PRODUCTION.**
 | --- | --- | --- | --- | --- |
 | R1 | Semantic version | IN PROGRESS | `v0.9.0` tag (M0) | Version in code, shown to admins and in a restricted version endpoint; CI checks tag = code version |
 | R2 | CHANGELOG | IN PROGRESS | `CHANGELOG.md` with Migration / Operator-action sections (M0) | Enforced on every release tag |
-| R3 | Migrations | IN PROGRESS | 11 linear revisions, head `f3a6d9b2e8c5`; upgrade tested on SQLite and MySQL in CI; full downgrade fails on MySQL (#32). M7.3: migrations now run under a separate `qj_migrator` account (see S10) | Every new migration has a MySQL upgrade/downgrade test or is marked irreversible |
+| R3 | Migrations | **VERIFIED on MySQL 8.0.46 (2026-11-21), locally** | 26 linear revisions, head `c3a9e5d17f64`; the DC campaign's migrations now run on MySQL — a run that found two revisions which could not have been deployed there at all (known issues #44, #45) and a new CI guard for them; upgrade tested on SQLite and MySQL in CI; full downgrade fails on MySQL (#32). M7.3: migrations now run under a separate `qj_migrator` account (see S10) | Every new migration has a MySQL upgrade/downgrade test or is marked irreversible |
 | R4 | Upgrade procedure | NOT STARTED | — | One-command upgrade with mandatory pre-upgrade backup, rehearsed on staging |
 | R5 | Rollback procedure | BLOCKED (by P1, R4) | — | Scripted rollback (code-only and with-migration paths), rehearsed |
 | R6 | Release artifact | NOT STARTED | Source checkout; transitive dependencies unpinned | Tagged artifact with hash-locked requirements; model files distributed with checksums |
@@ -87,11 +90,11 @@ No capacity statement may be published until these are measured.
 | # | Item | Status | Current state (evidence) | Required for READY |
 | --- | --- | --- | --- | --- |
 | C1 | Measured load test | BLOCKED (by D1–D5) | None performed | Load tests on the production-like stack on the recommended hardware; results published in `docs/CAPACITY.md` |
-| C2 | Registered-user capacity | NOT STARTED | UNKNOWN | ≥ 1,000 customer accounts with realistic order history (e.g. tens of thousands of orders) without degrading the SLOs |
+| C2 | Registered-user capacity | IN PROGRESS — **measured, not judged** | **The dataset exists and has been run twice.** `scripts/capacity_probe.py` at **1,000 customers / 10,000 orders over 365 days**: on SQLite (2026-11-20, re-run 2026-11-21) and on **MySQL 8.0.46** (DC16, 2026-11-21), medians of 5, same machine and seed. The engines agree to within ~1 %; paged queries are flat (page 50 costs what page 1 costs); the twelve-month sales report is the slowest at ~195 ms. Full table in `docs/TECHNICAL_RISKS.md` §2. **Single-threaded, no HTTP, no rendering, no concurrency, development machine** | ≥ 1,000 customer accounts with realistic order history **without degrading the SLOs** — and there are no SLOs, so this cannot be marked READY until **D-NFR-01** is decided. The measurement is no longer what is missing |
 | C3 | Concurrent-user capacity | NOT STARTED | UNKNOWN | Measured peak concurrent active users within agreed SLOs |
 | C4 | Checkout throughput | NOT STARTED | UNKNOWN; correctness under races verified by 7 MySQL tests | Measured checkouts/minute at the agreed peak with no invariant violations |
 | C5 | Resource measurements | NOT STARTED | UNKNOWN | RAM per worker (with/without LLM), CPU, DB connections, backup duration and size |
-| C6 | Unbounded queries removed | NOT STARTED | Staff queue, customer history, payments/audit views unpaginated | Pagination + indexes, verified with `EXPLAIN` on a large dataset |
+| C6 | Unbounded queries removed | **DONE as to pagination**, `EXPLAIN` outstanding | **This row was stale.** The paging contract in `app/utils/paging.py` covers the staff queue and `/admin/payments` and `/admin/audit` (DC3/DC5, POS-014 and ADMIN-017, known issues #12/#39) and the customer's own history (DC12, which found `orders.history` still calling the unbounded helper). `coerce_page` is clamped after a `?page=` overflow 500'd five pages. Measured flat at 10,000 orders on **both engines** (C2). The twelve-month sales report was separately re-shaped in DC12 | The remaining half: query plans (`EXPLAIN`) for the customer-history, order-queue, payments and audit queries on the large dataset — **not yet run on either engine** |
 
 ## 6. Pilot operations
 
@@ -103,8 +106,39 @@ No capacity statement may be published until these are measured.
 | O4 | Menu setup | IN PROGRESS | Admin menu/category/ingredient/recipe/table management exists and is tested. M5: display order, Nepali names/descriptions, staff sold-out control (`/staff/menu`) | Restaurant's real menu, tables and tax rate entered and reviewed |
 | O5 | Backup verification | IN PROGRESS | M7.2: the backup → restore → verify cycle was run successfully in development (2026-11-01, `docs/DATABASE_SETUP_GUIDE.md` §19) -- real data, real checksum verification, restored into a separate disposable database, every table and sample record matched exactly. **This was a development drill, not a verification of a real installation** -- there is no installation yet (O2 is still blocked by D1) | Repeat this specific check -- first backup restored successfully -- against the actual production installation before it goes live |
 | O6 | Monitoring | BLOCKED (by D9) | — | Alerts route to the support contact |
-| O7 | Smoke test | NOT STARTED | Test-client end-to-end flows exist (`tests/test_demo_flow.py`) | Scripted smoke test against the live installation: order → kitchen → payment → report |
+| O7 | Smoke test | IN PROGRESS | Test-client end-to-end flows exist (`tests/test_demo_flow.py`); **DC14** added `scripts/http_smoke.py`, a real-HTTP pass over a running server (55 checks on a seeded database, 52 on a fresh one where no order exists yet to print); **DC15** drove the customer half by hand in a real browser — menu, cart, checkout, **order placed**, then the same order through the staff queue, the kitchen board and the receipt. All of it against a **throwaway development database**, which is the part that still separates this from the required evidence | Scripted smoke test against the **live installation**: order → kitchen → payment → report |
 | O8 | Support runbook | NOT STARTED | — | Common incidents with exact steps; remote-access policy |
 | O9 | Staff training | NOT STARTED | — | Admin, staff and kitchen guides; training session held |
 | O10 | Product gaps for pilot | IN PROGRESS | M3: staff order entry for dine-in/takeaway (`/staff/orders/new`). Still missing: order notes, receipts, kitchen auto-refresh, adding items to an open order. Delivery is already closed to customers (M2) | Pilot-critical items (roadmap Phase 6a) done |
 | O11 | Go-live sign-off | NOT STARTED | — | Every item above READY or a signed exception; rollback plan agreed |
+
+---
+
+## Review 2026-11-22 — UI completion mission
+
+**Nothing became READY.** This pass closed verification gaps in the
+interface, not go-live items. It is recorded here because two items had
+evidence attached to them that has now changed, and because one item's
+evidence turned out to have been stale when it was written.
+
+| Item | Change | Still NOT READY because |
+| --- | --- | --- |
+| **UX-012 / KITCHEN-007** (responsive layout audit) | **Evidence added.** 49 pages × 5 widths (390/768/1024/1440/1920) × 2 themes = **490 combinations, 0 layout defects**, with screenshots at every width. Method and its limits: `docs/UI_REDESIGN_FINAL_REPORT.md` §A2 | The measurement is a real layout viewport in a real engine, but **no physical device was used** — no phone, no counter tablet, no thermal printer, no kitchen screen (`docs/TECHNICAL_RISKS.md` §6). These requirements ask for a device check |
+| **Accessibility** (no numbered item; tracked under UX) | **Evidence added.** 98 page/theme audits, **0 machine-checkable findings** after 13 fixes | **No screen reader was run**; alt-text quality and text over photography (150 elements) are unjudged. **No WCAG conformance is claimed** |
+| **Test evidence underpinning several items** | **Corrected.** The suite was *not* green when the 2026-11-21 review recorded it as such. A redesign edit made after that run caused **121 failures**; it is fixed and the suite is now 5,259 passed · 95 skipped · 1 xfailed · 0 failed (5,355 collected), exit 0, re-run after the last edit | Unchanged otherwise |
+
+**The lesson worth keeping for this checklist's own rules.** The rules at
+the top say an item is READY only with evidence that can be re-checked.
+The 2026-11-21 "full suite green" satisfied that rule and was still
+misleading, because the evidence was gathered *before* the last change and
+nobody re-ran it afterwards. **Re-checkable is not the same as re-checked.**
+Where a go-live item rests on a test run, the run must post-date the last
+change to the code it covers.
+
+**Overall: NOT READY FOR PRODUCTION.** Unchanged. The prioritised route
+through what remains is `docs/RMS_FINAL_REMAINING_WORK.md`; the single
+pilot blocker that is nobody's but the owner's is still D-POS-02's
+statutory receipt fields.
+
+
+**2026-11-23 note.** Nothing became READY. S10's live drill now has a written procedure, `docs/PRIVILEGE_DRILL_PROCEDURE.md`, but has still not been run. The hardware gate has `docs/HARDWARE_VERIFICATION_PROCEDURE.md`; no device has been tested.

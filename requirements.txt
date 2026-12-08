@@ -1,4 +1,4 @@
-# Quick Junction -- Milestone 02 (database + security core + authentication)
+# TAVORA -- Milestone 02 (database + security core + authentication)
 #
 #   pip install -r requirements.txt
 #

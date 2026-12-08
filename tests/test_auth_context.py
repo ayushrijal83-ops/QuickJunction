@@ -34,8 +34,8 @@ from app.services.auth_context import (
     WorkforceContextError, current_resolved_auth_context, local_organization_and_branch_ids,
     resolve_auth_context, workforce_context)
 from app.utils.permissions import (
-    BRANCH_ROLE_GRANTS, COMPATIBILITY_GRANTS, ORGANIZATION_ROLE_GRANTS, AuthContext, auth_context_for_user,
-    current_auth_context, permissions_for)
+    BRANCH_ROLE_GRANTS, COMPATIBILITY_GRANTS, ORGANIZATION_ROLE_GRANTS, AuthContext, Permission,
+    auth_context_for_user, current_auth_context, permissions_for)
 from app.utils.security import hash_password
 from tests.conftest import make_user
 
@@ -53,7 +53,7 @@ def local(installation_identity):
 
 
 def _account(name, role, *, active=True, approved=None):
-    return make_user(username=name, email=f"{name}@example.com", password=PASSWORD, role=role, is_active=active,
+    return make_user(enroll=False, username=name, email=f"{name}@example.com", password=PASSWORD, role=role, is_active=active,
                      staff_approved=approved)
 
 
@@ -166,7 +166,16 @@ def test_active_admin_resolves_to_the_local_organization_whatever_staff_approved
                                   organization_id=local.organization_id, branch_id=local.branch_id,
                                   organization_role=OrganizationRole.ADMIN, branch_role=None)
     assert context.is_eligible
-    assert permissions_for(context) == COMPATIBILITY_GRANTS[Role.ADMIN]   # roles add nothing yet
+    # AUTH-007: the membership role is now the answer. Before, this asserted
+    # equality with COMPATIBILITY_GRANTS[ADMIN] -- "roles add nothing yet".
+    # The Organization Admin policy is that same set plus organization.view,
+    # which no route maps, so nothing an admin could reach changed; DC8
+    # (AI-004) then added ai.use, which is capability no legacy global role
+    # ever had rather than a change to anything the baseline covered.
+    assert permissions_for(context) == ORGANIZATION_ROLE_GRANTS[OrganizationRole.ADMIN]
+    assert permissions_for(context) - COMPATIBILITY_GRANTS[Role.ADMIN] == frozenset(
+        {Permission.ORGANIZATION_VIEW, Permission.AI_USE})
+    assert COMPATIBILITY_GRANTS[Role.ADMIN] - permissions_for(context) == frozenset()
 
 
 def test_approved_active_staff_resolves_with_the_staff_branch_role(local):
@@ -175,6 +184,10 @@ def test_approved_active_staff_resolves_with_the_staff_branch_role(local):
     assert context == AuthContext(user_id=cook.id, global_role=Role.STAFF, is_active=True, staff_approved=True,
                                   organization_id=local.organization_id, branch_id=local.branch_id,
                                   organization_role=None, branch_role=BranchRole.STAFF)
+    # AUTH-007: answered from the branch role now -- and the Branch Staff
+    # policy is exactly the ten staff compatibility grants, so the equality
+    # this always asserted still holds, unchanged.
+    assert permissions_for(context) == BRANCH_ROLE_GRANTS[BranchRole.STAFF]
     assert permissions_for(context) == COMPATIBILITY_GRANTS[Role.STAFF]
 
 
@@ -579,15 +592,27 @@ def test_the_existing_context_functions_are_unchanged(app, local):
         ctx.pop()
 
 
-def test_grants_and_role_grant_maps_are_unchanged():
-    assert all(grants == frozenset() for grants in ORGANIZATION_ROLE_GRANTS.values())
-    assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
+def test_the_compatibility_grants_are_unchanged_and_the_role_maps_now_grant():
+    """**Before AUTH-007** this asserted both role-grant maps were empty --
+    AUTH-006 recognized Owner and Manager without granting them anything.
+
+    **After AUTH-007 (D-AUTH-02)** the maps are the approved O3.5 policy and
+    are the only source of a permission, so the empty-map assertions are
+    replaced by the one thing AUTH-006 still owns: the *compatibility* map is
+    untouched, and in particular the two global roles it added still hold
+    nothing there, so no permission reaches them through ``users.role``.
+    Their permissions come from membership policy alone, which
+    tests/test_permission_resolution.py pins."""
     assert COMPATIBILITY_GRANTS[Role.CUSTOMER] == frozenset()
-    # AUTH-006 added OWNER and MANAGER. Recognition only: the grant maps above
-    # are still empty, so neither role gained a permission by being resolvable.
     assert ac.WORKFORCE_ROLES == (Role.OWNER, Role.ADMIN, Role.MANAGER, Role.STAFF)
     assert COMPATIBILITY_GRANTS[Role.OWNER] == frozenset()
     assert COMPATIBILITY_GRANTS[Role.MANAGER] == frozenset()
+    # The role maps grant from the policy now -- completeness, not emptiness,
+    # is what matters here (parity is pinned per role elsewhere).
+    assert set(ORGANIZATION_ROLE_GRANTS) == set(OrganizationRole)
+    assert set(BRANCH_ROLE_GRANTS) == set(BranchRole)
+    assert all(grants for grants in ORGANIZATION_ROLE_GRANTS.values())
+    assert all(grants for grants in BRANCH_ROLE_GRANTS.values())
 
 
 # --- AUTH-006: the 17-case Owner/Manager acceptance matrix ----------------------------------------
@@ -877,27 +902,40 @@ def test_case_15_the_read_rule_and_the_write_rule_agree(local):
 # --- case 16: recognition is not a grant ------------------------------------------------------
 
 
-def test_case_16_resolution_grants_the_new_roles_nothing(local):
-    """AUTH-006 is recognition. The runtime answer for a resolved Owner or
-    Manager context is still the global-role compatibility grant, and the
-    membership-role maps are still empty, so replacing the one with the other
-    (AUTH-007) has not happened and no membership role has become a
-    permission."""
-    for name, role in (("theowner", Role.OWNER), ("themanager", Role.MANAGER)):
+def test_case_16_recognition_came_first_and_auth_007_supplied_the_grants(local):
+    """Case 16 was "recognition is not a grant": a resolved Owner or Manager
+    held **nothing**, because `COMPATIBILITY_GRANTS` is empty for both new
+    global roles and the membership-role maps were empty too.
+
+    AUTH-007 (D-AUTH-02) supplied the second half deliberately: the
+    membership role is now the answer. What case 16 still pins, and what
+    keeps its point, is that nothing arrives through the *global* role --
+    `users.role` grants an Owner and a Manager nothing, before or after -- so
+    everything they hold is traceable to the membership row AUTH-006
+    resolves."""
+    for name, role, expected in (("theowner", Role.OWNER, ORGANIZATION_ROLE_GRANTS[OrganizationRole.OWNER]),
+                                 ("themanager", Role.MANAGER, BRANCH_ROLE_GRANTS[BranchRole.MANAGER])):
         user = _enrolled_workforce(local, name, role)
         context = resolve_auth_context(user)
         assert context.organization_role is not None or context.branch_role is not None
-        # Resolved, and still holding nothing: COMPATIBILITY_GRANTS is empty
-        # for both new roles and the role-grant maps are empty for everyone.
-        assert permissions_for(context) == frozenset()
-    assert all(grants == frozenset() for grants in ORGANIZATION_ROLE_GRANTS.values())
-    assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
+        assert COMPATIBILITY_GRANTS[role] == frozenset()      # nothing through users.role
+        assert permissions_for(context) == expected           # everything through the membership role
+        # And the unresolved context -- what the account would hold if the
+        # resolver were skipped -- still holds nothing: no fallback.
+        assert permissions_for(auth_context_for_user(user)) == frozenset()
 
 
 def test_case_16_a_manager_never_reaches_an_admin_only_permission(local):
-    """D-AUTH-02's concrete case. A Manager's global role is ``manager``,
-    which holds no compatibility grant, and the branch policy denies
-    ``refunds.create`` -- so neither a union nor a fallback can produce it."""
+    """D-AUTH-02's concrete case, and it survives AUTH-007 intact: a
+    Manager's global role is ``manager``, which holds no compatibility grant,
+    and the branch policy denies ``refunds.create`` -- so neither a union nor
+    a fallback can produce it.
+
+    What changed is the second half. Before, the permissions a Manager *is*
+    meant to hold were not held at runtime either (the maps were empty); now
+    they are, and the shadow answer and the runtime answer agree -- on the
+    grant **and** on the denial. Enforcement is still off: no route or
+    service reads either answer."""
     from app.services.authz_shadow import decide
     from app.utils.permissions import Permission
     from app.utils.role_matrix import BRANCH_ROLE_POLICY
@@ -908,10 +946,11 @@ def test_case_16_a_manager_never_reaches_an_admin_only_permission(local):
     assert Permission.REFUNDS_CREATE in BRANCH_ROLE_POLICY[BranchRole.MANAGER].denied
     assert decide(context, Permission.REFUNDS_CREATE).allowed is False
     assert Permission.REFUNDS_CREATE not in permissions_for(context)
-    # ...and the permissions a Manager *is* meant to hold are still not held
-    # at runtime either, because nothing is enforced yet.
     assert decide(context, Permission.ORDERS_VIEW).allowed is True
-    assert Permission.ORDERS_VIEW not in permissions_for(context)
+    assert Permission.ORDERS_VIEW in permissions_for(context)
+    # Nothing the ADMIN global role holds today leaks in through the Manager
+    # branch role -- the regression D-AUTH-02 exists to prevent.
+    assert not (permissions_for(context) & BRANCH_ROLE_POLICY[BranchRole.MANAGER].denied)
 
 
 # --- case 17: target scope -- pinned, not decided ---------------------------------------------

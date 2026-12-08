@@ -1,0 +1,232 @@
+{#- POS-010 / UX-008 / D-POS-02: the bill for one order.
+
+    **Every figure comes from the order's own snapshots and the payment
+    ledger** -- never from today's menu prices or today's tax rate, so a
+    reprint months later shows what was actually charged. Reprinting is
+    just re-opening this page: it writes nothing, so there is no state to
+    get wrong and nothing to audit.
+
+    **The bill number is the order id** (owner decision, D-POS-02,
+    2026-11-20). There is deliberately no second invoice sequence, so the
+    number on the paper is the number in the database.
+
+    Deliberately a standalone page, not the operations shell: it is what
+    goes on paper. The print stylesheet below is scoped to this page, and
+    the browser's own print dialog is the "printer driver" -- no hardware
+    assumption is made here beyond the width of the paper, which comes from
+    the restaurant profile through app/services/receipt.py.
+
+    **No legal-compliance claim is made by this layout.** Which tax
+    identification or other statutory fields a Nepali bill must carry is
+    still unresolved (D-POS-02, part 2): it needs confirmation from a tax
+    authority or a qualified accountant before the first real pilot, and
+    nothing is invented here in the meantime.
+
+    One-order bills only. Visit/table tabs and split bills are FIN-006,
+    which is not approved (per-order design, D-FIN-01).
+-#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Receipt &mdash; order #{{ order.id }} &mdash; {{ restaurant.name }}</title>
+  <style>
+    /* D-POS-02: the roll this till is loaded with. The page box is sized to
+       the **printable** width (the roll minus the margin a thermal head
+       cannot reach), so a long money value is laid out inside the ink area
+       instead of being cropped by the mechanism -- which is how a total
+       stays perfect on screen and comes out unreadable on paper. The height
+       is auto because receipt paper is a continuous roll, not a sheet. */
+    @page {
+      size: {{ layout.paper_css }} auto;
+      margin: {{ layout.margin_css }};
+    }
+    :root {
+      color-scheme: light;
+      /* Set from the layout, never hard-coded: one place decides the width. */
+      --content: {{ layout.content_css }};
+      --base: {{ layout.base_css }};
+      --small: {{ layout.small_css }};
+      --total: {{ layout.total_css }};
+      --heading: {{ layout.heading_css }};
+      --logo-max: {{ layout.logo_max_css }};
+    }
+    body {
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      margin: 0; padding: 1.5rem; color: #111; background: #f4f4f5;
+      font-size: var(--base);
+    }
+    .receipt {
+      max-width: var(--content); margin: 0 auto; background: #fff; padding: 1rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,.15);
+    }
+    h1 { font-size: var(--heading); margin: 0 0 .15rem; text-align: center; }
+    .muted { color: #555; font-size: var(--small); }
+    .center { text-align: center; }
+    hr { border: 0; border-top: 1px dashed #999; margin: .6rem 0; }
+    /* The item name is the only column allowed to take the slack, and it
+       wraps rather than widen the table past the paper. */
+    table { width: 100%; border-collapse: collapse; font-size: var(--base); }
+    th { text-align: left; font-weight: 600; padding-bottom: .2rem; }
+    td { padding: .12rem 0; vertical-align: top; }
+    /* A name with no spaces in it (a long dish code, a pasted string) would
+       otherwise push the amount column off the roll. */
+    .item { overflow-wrap: anywhere; word-break: break-word; }
+    .num { text-align: right; white-space: nowrap; }
+    .qty, .amount { text-align: right; white-space: nowrap; padding-left: .3rem; }
+    .total td, .total th { font-weight: 700; font-size: var(--total); padding-top: .25rem; }
+    .note { font-size: var(--small); color: #6b5a2a; }
+    /* UX-002: the logo prints above the name. Bounded in both directions so
+       a large upload cannot push the bill off the paper; the bound is
+       tighter on the narrow roll. */
+    .logo { display: block; margin: 0 auto .4rem; max-width: 60%; max-height: var(--logo-max); }
+    .actions {
+      max-width: var(--content); margin: .75rem auto 0;
+      display: flex; flex-wrap: wrap; gap: .5rem; font-size: var(--base);
+    }
+    .actions a, .actions button {
+      /* 2.75rem: these were 28 px tall, below a usable touch target on the
+         tablet a server carries. Screen chrome only -- `.actions` is
+         display:none in the print block below, so the bill is unaffected. */
+      flex: 1 1 auto; font: inherit; padding: .4rem .6rem; text-align: center;
+      min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid #bbb; border-radius: .25rem; background: #fff; color: #111;
+      text-decoration: none; cursor: pointer;
+    }
+    .paper-note { max-width: var(--content); margin: .4rem auto 0; text-align: center; }
+    /* Keyboard focus. This page deliberately does NOT load the design
+       system -- it is a paper document, and qj-ui.css is forbidden from
+       touching the printed area -- so the global `:focus-visible` ring
+       that every other page gets is not available here, and the three
+       screen controls below had no visible focus at all. Screen only, in
+       every sense: `.actions` is `display: none` when printing. */
+    .actions button:focus-visible,
+    .actions a:focus-visible {
+      outline: 2px solid #1f6f6b;
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      /* The @page box above is now the paper, so the preview's own width
+         limit and padding must go -- otherwise the bill would be inset
+         twice and lose printable millimetres it needs. */
+      .receipt { max-width: none; box-shadow: none; padding: 0; }
+      .actions, .paper-note { display: none; }
+    }
+  </style>
+</head>
+<body>
+<main class="receipt">
+  {#- UX-002. The name is printed underneath regardless, so a receipt is
+      still identifiable if the image is missing or the printer drops it. -#}
+  {% if has_logo %}
+    <img class="logo" src="{{ url_for('branding.logo') }}" alt="">
+  {% endif %}
+  <h1>{{ restaurant.name }}</h1>
+  <p class="center muted" style="margin:0 0 .5rem">
+    {% if restaurant.address %}{{ restaurant.address }}<br>{% endif %}
+    {% if restaurant.phone %}{{ restaurant.phone }}{% endif %}
+    {% if restaurant.email %}{% if restaurant.phone %} &middot; {% endif %}{{ restaurant.email }}{% endif %}
+  </p>
+  <hr>
+
+  {#- D-POS-02: the order id *is* the bill number. Labelled so the staff
+      member reading it out has a word for it, and printed unchanged so the
+      paper and the database can never disagree. -#}
+  <table role="presentation">
+    <tr><td class="muted">Bill / order</td><td class="num">#{{ order.id }}</td></tr>
+    <tr><td class="muted">Placed</td><td class="num">{{ order.created_at.strftime("%d %b %Y, %H:%M") }}</td></tr>
+    <tr><td class="muted">Type</td><td class="num">{{ order.source.value.replace("_", "-") | capitalize }}{% if order.table %} &middot; {{ order.table.name }}{% endif %}</td></tr>
+    <tr><td class="muted">Printed</td><td class="num">{{ printed_at.strftime("%d %b %Y, %H:%M") }}</td></tr>
+  </table>
+  <hr>
+
+  {# Snapshot prices, exactly as the order was charged. #}
+  <table>
+    <thead>
+      <tr><th>Item</th><th class="qty">Qty</th><th class="amount">Amount</th></tr>
+    </thead>
+    <tbody>
+      {% for item in order.items %}
+        <tr>
+          <td class="item">{{ item.item_name_snapshot }}
+            <div class="muted">{{ item.unit_price_snapshot | money }} each</div>
+            {% if item.notes %}<div class="note">{{ item.notes }}</div>{% endif %}
+          </td>
+          <td class="qty">{{ item.quantity }}</td>
+          <td class="amount">{{ item.line_total | money }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <hr>
+
+  <table role="presentation">
+    <tr><td>Subtotal</td><td class="num">{{ order.subtotal | money }}</td></tr>
+    {% if order.discount_amount > 0 %}
+      <tr>
+        <td class="item">Discount{% if order.discount_type and order.discount_type.value == "percent" %} ({{ order.discount_value }}%){% endif %}
+          {% if order.discount_reason %}<div class="muted">{{ order.discount_reason }}</div>{% endif %}
+        </td>
+        <td class="num">&minus;{{ order.discount_amount | money }}</td>
+      </tr>
+    {% endif %}
+    <tr><td>Tax ({{ order.tax_rate }}%)</td><td class="num">{{ order.tax_amount | money }}</td></tr>
+    <tr class="total"><td>Total</td><td class="num">{{ order.total | money }}</td></tr>
+  </table>
+
+  {# The ledger, not the legacy payments row: every payment, every refund
+     and every correction that made up what was settled (FIN-001/004). #}
+  {% if order.ledger_entries %}
+    <hr>
+    <table role="presentation">
+      {% for entry in order.ledger_entries %}
+        <tr>
+          <td class="item">
+            {% if entry.entry_type.value == "payment" %}Paid &middot; {{ entry.method.value | capitalize }}
+            {% elif entry.entry_type.value == "refund" %}Refund
+            {% else %}{{ entry.entry_type.value | capitalize }}{% endif %}
+            <div class="muted">{{ entry.created_at.strftime("%d %b, %H:%M") }}</div>
+          </td>
+          <td class="num">{{ entry.amount | money }}</td>
+        </tr>
+      {% endfor %}
+      <tr><td>Settled</td><td class="num">{{ order.amount_settled | money }}</td></tr>
+      {% if balance_due > 0 %}
+        <tr class="total"><td>Balance due</td><td class="num">{{ balance_due | money }}</td></tr>
+      {% endif %}
+    </table>
+  {% elif balance_due > 0 %}
+    <hr>
+    <table role="presentation"><tr class="total"><td>Balance due</td><td class="num">{{ balance_due | money }}</td></tr></table>
+  {% endif %}
+
+  <hr>
+  <p class="center muted" style="margin:0">
+    {% if balance_due > 0 %}This bill is not yet settled.{% else %}Thank you.{% endif %}
+    {% if order.notes %}<br><span class="note">{{ order.notes }}</span>{% endif %}
+  </p>
+</main>
+
+<div class="actions">
+  {#- Hidden until the script enables it: with no JavaScript the browser's
+      own print command is the way, and a dead button would be worse than
+      none. The CSP forbids an inline handler (script-src 'self'). -#}
+  <button type="button" data-print hidden>Print</button>
+  {#- D-POS-02: preview on the other roll. A plain link, so it works without
+      JavaScript, and it saves nothing -- the till's configured width lives
+      in the restaurant profile and only an administrator changes it. -#}
+  <a href="{{ url_for('staff_orders.order_receipt', order_id=order.id, **{paper_arg: other.value}) }}">Preview at {{ other.label }}</a>
+  <a href="{{ url_for('staff_orders.order_detail', order_id=order.id) }}">Back to the order</a>
+</div>
+<p class="paper-note muted">
+  Printing on {{ layout.label }} paper.
+  {%- if layout.width != configured.width %}
+    Preview only &mdash; this till is set to {{ configured.label }}.
+  {%- endif %}
+</p>
+<script src="{{ url_for('static', filename='js/receipt.js') }}" defer></script>
+</body>
+</html>

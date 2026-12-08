@@ -9,18 +9,47 @@
 {% endblock %}
 
 {% block content %}
-<div class="qj-toolbar qj-panel">
+{#- CUST-008: a plain GET form, so searching and filtering work with no
+    JavaScript at all. The in-page filter (CUST-007) still narrows what is
+    already rendered as you type, which is why the search box keeps its
+    ``data-filter`` hooks: with JS it is instant, without it the Search
+    button does the same work on the server. Every control re-renders from
+    ``filters``/``search`` -- the values the server actually applied -- so a
+    value it rejected is never shown as active. ``category_id`` rides along
+    as a hidden field so a filter does not silently drop the category. -#}
+<form class="qj-toolbar qj-panel" method="get" action="{{ url_for('menu.index') }}" role="search">
+  {% if selected_category_id %}<input type="hidden" name="category_id" value="{{ selected_category_id }}">{% endif %}
   <div class="qj-search">
     <i class="bi bi-search" aria-hidden="true"></i>
-    <label class="visually-hidden" for="menu-search">Search dishes on this page</label>
-    <input class="form-control" type="search" id="menu-search" placeholder="Search dishes, cuisines, diets&hellip;"
+    <label class="visually-hidden" for="menu-search">Search dishes</label>
+    <input class="form-control" type="search" id="menu-search" name="q" value="{{ search }}"
+           maxlength="60" placeholder="Search dishes, cuisines, diets&hellip;"
            autocomplete="off" data-filter="#menu-grid" data-filter-empty="#menu-no-match">
   </div>
+  {% for name, options in filter_options.items() %}
+    {% set label = name | replace('_', ' ') | capitalize %}
+    <label class="visually-hidden" for="filter-{{ name }}">{{ label }}</label>
+    <select class="form-select w-auto" id="filter-{{ name }}" name="{{ name }}">
+      <option value="">{{ label }}: any</option>
+      {% for option in options %}
+        <option value="{{ option.value }}"{% if filters.get(name) == option %} selected{% endif %}>{{ option.value | replace('_', ' ') | capitalize }}</option>
+      {% endfor %}
+    </select>
+  {% endfor %}
+  <button class="btn btn-primary" type="submit">Search</button>
+  {% if search or filters %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('menu.index', category_id=selected_category_id) }}">Clear</a>
+  {% endif %}
+</form>
+
+<div class="qj-toolbar qj-panel">
   <nav class="qj-pills" aria-label="Menu categories">
-    <a class="qj-pill" href="{{ url_for('menu.index') }}"{% if not selected_category_id %} aria-current="page"{% endif %}>All</a>
+    {#- query_filters is the applied search and filters as plain query
+        values, so switching category keeps them. -#}
+    <a class="qj-pill" href="{{ url_for('menu.index', **query_filters) }}"{% if not selected_category_id %} aria-current="page"{% endif %}>All</a>
     {% for category in categories %}
       {% set c = localized(category) %}
-      <a class="qj-pill" href="{{ url_for('menu.index', category_id=category.id) }}" lang="{{ c.lang }}"{% if selected_category_id == category.id %} aria-current="page"{% endif %}>{{ c.name }}</a>
+      <a class="qj-pill" href="{{ url_for('menu.index', category_id=category.id, **query_filters) }}" lang="{{ c.lang }}"{% if selected_category_id == category.id %} aria-current="page"{% endif %}>{{ c.name }}</a>
     {% endfor %}
   </nav>
   {% if current_user %}
@@ -29,7 +58,15 @@
 </div>
 
 {% if items %}
-  <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xxl-4 g-4" id="menu-grid">
+  {# The dish cards are <h3>. Without a level-2 heading between them and
+     the page <h1>, a screen-reader user hears the outline jump a level.
+     The grid is one section, so it gets one heading -- visually hidden,
+     because the toolbar above already says what this list is. #}
+  <h2 class="visually-hidden" id="menu-grid-heading">Dishes</h2>
+  {# No role="list" here: the children are grid columns, not listitems,
+     and a list with no list items reads worse than no role at all. #}
+  <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xxl-4 g-4" id="menu-grid"
+       aria-labelledby="menu-grid-heading">
     {% for item in items %}
       <div class="col" data-filter-text="{{ (localized(item).name ~ ' ' ~ item.name ~ ' ' ~ localized(item.category).name ~ ' ' ~ item.cuisine.value ~ ' ' ~ item.dietary_type.value ~ ' ' ~ (localized(item).description or '')) | lower | replace('_', ' ') }}">
         {% include "partials/_menu_card.html" %}
@@ -40,11 +77,19 @@
     {{ empty("search", "No dish matches that search", "Try a different word — a cuisine, a diet such as “vegan”, or part of a dish name.") }}
   </div>
 {% else %}
+  {# CUST-008: the empty state says which of the two reasons applies, so a
+     shopper whose filters matched nothing is not told the kitchen is bare. #}
   <div class="qj-empty">
     <div class="qj-empty__icon" aria-hidden="true"><i class="bi bi-egg-fried"></i></div>
-    <h2 class="h5">Nothing available here</h2>
-    <p class="mb-3">There are no items available in this category right now.</p>
-    <a class="btn btn-outline-primary" href="{{ url_for('menu.index') }}">Show the whole menu</a>
+    {% if search or filters %}
+      <h2 class="h5">No dish matches</h2>
+      <p class="mb-3">Nothing on the menu matches that search and those filters right now.</p>
+      <a class="btn btn-outline-primary" href="{{ url_for('menu.index') }}">Show the whole menu</a>
+    {% else %}
+      <h2 class="h5">Nothing available here</h2>
+      <p class="mb-3">There are no items available in this category right now.</p>
+      <a class="btn btn-outline-primary" href="{{ url_for('menu.index') }}">Show the whole menu</a>
+    {% endif %}
   </div>
 {% endif %}
 {% endblock %}

@@ -29,7 +29,7 @@ from app.models.payment import Payment
 from app.models.payment_ledger import LedgerEntryType, PaymentLedgerEntry
 from app.services.payment_ledger import record_ledger_payment, refund_ledger_payment
 from scripts.audit_payment_ledger import run_audit
-from tests.conftest import make_legacy_payment
+from tests.conftest import admin_actor, make_legacy_payment
 from tests.test_payments import member
 from tests.test_restaurant_ops import customer, place
 
@@ -113,7 +113,7 @@ def test_reconciled_order_with_subsequent_partial_ledger_refund_is_clean(app, db
     entry = _db.session.query(PaymentLedgerEntry).filter_by(
         order_id=order.id, entry_type=LedgerEntryType.PAYMENT).one()
     actor = member(name=f"later_cashier{next(_seq)}")
-    refund_ledger_payment(entry, "10.00", "customer complaint", actor)
+    refund_ledger_payment(entry, "10.00", "customer complaint", admin_actor())
 
     report = run_audit(_db.engine)
 
@@ -139,7 +139,7 @@ def test_unreconciled_legacy_payment_is_informational_not_a_finding(app, db):
 def test_a1_detects_refund_projection_mismatch(app, db):
     order, cashier = _paid_order(price="100.00")
     entry = record_ledger_payment(order, "100.00", "cash", cashier)
-    refund_ledger_payment(entry, "20.00", "damaged", cashier)
+    refund_ledger_payment(entry, "20.00", "damaged", admin_actor())
     # Corrupt the projection directly -- bypassing the service layer, the
     # same technique tests/test_payment_ledger_reconciliation.py already
     # uses for its own "flagged, not overwritten" tests. 30 stays within
@@ -166,7 +166,7 @@ def test_a1_detects_refund_projection_mismatch_the_other_direction(app, db):
     ck_payment_ledger_entries_effective_nonnegative (100 - 5 >= 0)."""
     order, cashier = _paid_order(price="100.00")
     entry = record_ledger_payment(order, "100.00", "cash", cashier)
-    refund_ledger_payment(entry, "20.00", "damaged", cashier)
+    refund_ledger_payment(entry, "20.00", "damaged", admin_actor())
     _db.session.execute(
         sa.update(PaymentLedgerEntry).where(PaymentLedgerEntry.id == entry.id)
         .values(refunded_amount=D("5.00")).execution_options(synchronize_session=False)

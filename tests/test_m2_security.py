@@ -444,10 +444,14 @@ def test_status_change_rolls_back_when_the_audit_write_fails(client, placed, mon
 @pytest.mark.parametrize("failure", [_boom, _db_level_audit_failure])
 def test_order_transition_service_is_atomic_with_its_audit(placed, failure):
     order, _, cook = placed
+    # Counted relative to setup: since DC1 the cook is enrolled like a real
+    # workforce account, which writes its own membership audit rows. The
+    # guarantee is unchanged -- the failed transition adds none.
+    audit_rows_before = _db.session.query(AuditLog).count()
     with pytest.raises(Exception):
         update_order_status(order, OrderStatus.CONFIRMED, actor=cook, audit=failure)
     assert fresh(Order, order.id).status == OrderStatus.PENDING
-    assert _db.session.query(AuditLog).count() == 0
+    assert _db.session.query(AuditLog).count() == audit_rows_before
 
 
 def test_checkout_rolls_back_order_and_table_when_audit_fails(db):

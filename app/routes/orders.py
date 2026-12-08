@@ -15,7 +15,7 @@ whether the id exists or belongs to someone else.
 
 from __future__ import annotations
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 
 from app.models.audit_log import AuditEvent
 from app.models.order import OrderStatus
@@ -30,11 +30,13 @@ from app.services.orders import (
     checkout_as_customer,
     customer_can_cancel,
     get_order_for_user,
-    list_orders_for_user,
+    list_orders_for_user_page,
 )
+from app.services.payment_ledger import payment_history_for_user
 from app.services.pricing import preview
 from app.utils.authorization import customer_required, get_current_user, login_required
 from app.utils.cart import clear_cart, get_cart
+from app.utils.paging import coerce_page
 from app.utils.errors import render_rate_limited, wants_html
 from app.utils.ratelimit import checkout_limiter
 from app.utils.request_meta import client_ip, user_agent
@@ -98,8 +100,34 @@ def checkout_submit():
 @orders_bp.get("/orders")
 @login_required
 def history():
+    """CUST-012 / NFR-001: paged.
+
+    This page grows for the life of the account, so it uses
+    ``list_orders_for_user_page`` rather than the unbounded
+    ``list_orders_for_user`` -- which that function's own docstring reserves
+    for internally-capped reads. A regular customer's history would
+    otherwise render every order they have ever placed in one response.
+    The ownership filter stays inside the query either way.
+    """
     user = get_current_user()
-    return render_template("orders/history.html", orders=list_orders_for_user(user.id))
+    page = list_orders_for_user_page(user.id, coerce_page(request.args.get("page")))
+    return render_template("orders/history.html", page=page, orders=page.rows)
+
+
+@orders_bp.get("/orders/payments")
+@login_required
+def payments():
+    """CUST-014: what this customer has paid and what was refunded, across
+    their orders. Read-only; the ledger stays the only writer (FIN-001).
+
+    Registered before ``/orders/<int:order_id>`` would match it anyway --
+    the converter is ``int``, so "payments" could never be captured as an
+    order id -- but the ordering is kept explicit so a later change to a
+    string converter cannot silently shadow this page.
+    """
+    user = get_current_user()
+    page = payment_history_for_user(user.id, request.args.get("page"))
+    return render_template("orders/payments.html", page=page, entries=page.rows)
 
 
 @orders_bp.get("/orders/<int:order_id>")

@@ -1,14 +1,16 @@
 """Payment ledger (M7.5.1): the append-only financial record for orders.
 
 M7.5.1 added the schema and backfilled history from the existing
-``payments`` table (see the ``e39e6dffcb5d`` migration). M7.5.2
-(``app/services/payment_ledger.py``) writes new entries here going
-forward for any order paid/refunded through that service -- but
-``app/services/payments.py`` (``Payment``/``payments``) is still what
-``app/routes/staff_orders.py`` calls, unchanged: routing it to the ledger
-needs a UI change (an amount field, a payment selector for refunds) out of
-scope for M7.5.2. Until that routing lands, ``Payment``/``payments`` stays
-the record new staff-recorded payments actually land in.
+``payments`` table (see the ``e39e6dffcb5d`` migration).
+``app/services/payment_ledger.py`` is now the **sole authoritative
+writer**: M7.5.3 wired it into ``app/routes/staff_orders.py`` and M7.5.4.7
+retired the legacy writer, which no longer exists. ``payments`` is kept as
+historical data only and nothing writes to it.
+
+(Corrected 2026-11-20, INT-005 DOC-09. This docstring previously described
+``app/services/payments.py`` as what the routes call and the ledger as not
+yet wired in — both were true when written and both stopped being true in
+M7.5.3/M7.5.4.7, by which point the file it named had been deleted.)
 
 One row per financial event against an order:
 
@@ -28,11 +30,12 @@ exactly "refunds [net of corrections] cannot exceed the effective payment
 amount" -- the same business rule stated two ways, not two separate checks.
 
 The FK on ``reversed_entry_id`` only guarantees the referenced row exists --
-not that it is itself a ``payment`` entry. That check (and "refunds cannot
-exceed the effective payment amount" as a *write-time*, not just
-*at-rest*, guarantee under concurrency) belongs to the future service layer,
-the same way ``Payment``'s per-request invariants are enforced in
-``app/services/payments.py`` on top of its own CHECK constraints.
+not that it is itself a ``payment`` entry. That check, and "refunds cannot
+exceed the effective payment amount" as a *write-time* rather than merely
+*at-rest* guarantee under concurrency, are enforced by
+``app/services/payment_ledger.py``: it takes a row lock on the order and
+applies conditional ``UPDATE``s, so two concurrent refunds cannot both
+succeed against the same payment.
 """
 
 from __future__ import annotations

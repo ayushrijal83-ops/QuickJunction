@@ -23,7 +23,7 @@ from app.services.payment_ledger import LedgerPaymentError, record_ledger_paymen
 from app.services.sales import build_report
 from app.services.tables import create_table
 from app.utils.clock import db_today
-from tests.conftest import csrf_token, make_legacy_payment, make_user, rejected_by_check_constraint
+from tests.conftest import admin_actor, csrf_token, make_legacy_payment, make_user, rejected_by_check_constraint
 from tests.test_restaurant_ops import customer, place, set_status
 
 PASSWORD = "correct-horse-1"
@@ -147,10 +147,10 @@ def test_paid_order_cannot_be_cancelled_until_fully_refunded(client, db):
     with pytest.raises(OrderStatusError) as exc:
         update_order_status(order, OrderStatus.CANCELLED, actor=member("boss", Role.ADMIN))
     assert "Refund the payment" in exc.value.errors["status"][0]
-    refund_ledger_payment(p, "100.00", "partial refund", cook)  # partial: still holds money
+    refund_ledger_payment(p, "100.00", "partial refund", admin_actor())  # partial: still holds money
     with pytest.raises(OrderStatusError):
         update_order_status(order, OrderStatus.CANCELLED)
-    refund_ledger_payment(p, p.amount - p.refunded_amount, "the rest", cook)
+    refund_ledger_payment(p, p.amount - p.refunded_amount, "the rest", admin_actor())
     update_order_status(order, OrderStatus.CANCELLED)
     assert order.status == OrderStatus.CANCELLED
 
@@ -183,9 +183,9 @@ def test_report_figures_come_from_payments(db):
     refunded_then_cancelled = place(user, price="999.00", qty=1)
     entries = {o.id: record_ledger_payment(o, o.total, "wallet", cook)
                for o in (completed_paid, prepaid, refunded_then_cancelled)}
-    refund_ledger_payment(entries[completed_paid.id], "50.00", "missing side", cook)
+    refund_ledger_payment(entries[completed_paid.id], "50.00", "missing side", admin_actor())
     full = entries[refunded_then_cancelled.id]
-    refund_ledger_payment(full, full.amount, "full refund", cook)
+    refund_ledger_payment(full, full.amount, "full refund", admin_actor())
     update_order_status(refunded_then_cancelled, OrderStatus.CANCELLED)
     for o in (completed_paid, completed_unpaid):
         set_status(o, OrderStatus.COMPLETED)
@@ -195,7 +195,14 @@ def test_report_figures_come_from_payments(db):
     assert (t.orders, t.gross, t.refunds, t.net) == (2, D("800.00"), D("50.00"), D("750.00"))
     # payments include 13 % tax (M12): 565.00 - 50.00 refunded; prepaid 226.00
     assert (t.paid, t.collected) == (1, D("515.00"))
-    assert (report.unpaid_completed, report.prepaid, report.cancelled) == (1, D("226.00"), 1)
+    # FIN-005 (DC6): ``unpaid_completed`` counts every completed order that
+    # still owes money, and ``outstanding_completed`` is that balance summed.
+    # Before DC6 it counted only orders with *no* payment at all, so this
+    # report said "1" while completed_paid was also 50.00 short after its
+    # refund -- an obligation the figures did not show. Now: the never-paid
+    # order (339.00) and the partly refunded one (50.00).
+    assert (report.unpaid_completed, report.outstanding_completed) == (2, D("389.00"))
+    assert (report.prepaid, report.cancelled) == (D("226.00"), 1)
     assert report.totals.average == D("375.00")
 
 

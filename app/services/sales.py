@@ -10,7 +10,7 @@ table, which stops receiving new rows once a route is cut over to the
 ledger; a payment/refund recorded only there would otherwise be invisible
 here).
 
-Financial definitions (these are SALES/REVENUE, not profit -- Quick Junction
+Financial definitions (these are SALES/REVENUE, not profit -- TAVORA
 records no costs, so profit cannot be computed):
 
 - **Recognised sale** -- an order with status ``COMPLETED`` (served/handed
@@ -49,7 +49,7 @@ from decimal import Decimal
 import sqlalchemy as sa
 
 from app.extensions import db
-from app.models.order import Order, OrderSource, OrderStatus
+from app.models.order import Order, OrderItem, OrderSource, OrderStatus
 from app.models.payment_ledger import LedgerEntryType, PaymentLedgerEntry
 from app.models.restaurant_table import RestaurantTable
 from app.services.errors import ValidationError
@@ -103,7 +103,21 @@ class Report:
     placed: int = 0
     cancelled: int = 0
     active: int = 0
+    # FIN-005: completed orders that still owe money, and how much in total.
+    # Before DC6 ``unpaid_completed`` counted only completed orders with *no*
+    # payment at all; a partly paid completed order -- the stranded-balance
+    # case the approved per-order design exists to prevent -- was invisible
+    # here. It now counts every completed order whose balance is above zero,
+    # and ``outstanding_completed`` is that balance summed, so a report can
+    # never show a settled business while an obligation is outstanding.
     unpaid_completed: int = 0
+    outstanding_completed: Decimal = ZERO
+    # FIN-009: corrections and adjustments (FIN-004) summed over the range.
+    # Reported separately from payments and refunds: they are neither money
+    # received nor money returned, and folding them into either would
+    # misstate both.
+    corrections: Decimal = ZERO
+    corrections_count: int = 0
     prepaid: Decimal = ZERO  # net payments on orders not completed yet
     daily: list[tuple[date, int, Totals]] = field(default_factory=list)
     by_source: list[tuple[OrderSource, Totals, Decimal]] = field(default_factory=list)
@@ -151,27 +165,70 @@ def resolve_range(preset: str | None, start: str | None = None, end: str | None 
 def _rows(start: date, end: date):
     lo = datetime.combine(start, datetime.min.time())
     hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
-    # An order may now have more than one 'payment' ledger entry (M7.5.3),
-    # so these are aggregates, not a single outer-joined row as when the
-    # legacy payments table (one row per order) was the source. paid_total
-    # is NULL (not 0) for an order with no payment entry at all, the same
-    # "unpaid" signal row.amount is None used to give.
-    paid_total = (
-        sa.select(sa.func.sum(PaymentLedgerEntry.amount))
-        .where(PaymentLedgerEntry.order_id == Order.id, PaymentLedgerEntry.entry_type == LedgerEntryType.PAYMENT)
-        .correlate(Order).scalar_subquery()
+    # An order may have more than one 'payment' ledger entry (M7.5.3), so the
+    # per-order figures are aggregates. All three come from **one grouped pass
+    # over payment_ledger_entries**, outer-joined to the order.
+    #
+    # ``sum(case(...))`` with no ``else_`` is what preserves the "unpaid"
+    # signal the callers depend on: a non-matching entry contributes NULL,
+    # SUM ignores NULLs, and SUM over no matching rows is NULL -- so
+    # ``paid_total`` is NULL (not 0) for an order with no payment entry,
+    # exactly as the previous correlated subquery returned. The outer join
+    # supplies NULL for an order with no ledger entries at all. Both
+    # callers (``Totals.add`` and ``build_report``) branch on
+    # ``paid_total is not None``, so that distinction is load-bearing: a 0
+    # here would silently reclassify an unpaid order as paid and count it in
+    # ``Totals.paid``.
+    #
+    # The subquery is restricted to the report's own date range through the
+    # join to orders, so its cost scales with the range rather than with the
+    # whole ledger.
+    entry = PaymentLedgerEntry
+
+    def summed(condition, value):
+        return sa.func.sum(sa.case((condition, value), else_=sa.null()))
+
+    ledger = (
+        sa.select(
+            entry.order_id.label("order_id"),
+            summed(entry.entry_type == LedgerEntryType.PAYMENT, entry.amount).label("paid_total"),
+            summed(entry.entry_type == LedgerEntryType.REFUND, -entry.amount).label("refunded_total"),
+            # FIN-009: corrections and adjustments (FIN-004), signed, as their
+            # own figure -- never folded into payments or refunds.
+            summed(entry.entry_type.in_((LedgerEntryType.ADJUSTMENT, LedgerEntryType.CORRECTION)),
+                   entry.amount).label("corrected_total"),
+        )
+        .join(Order, Order.id == entry.order_id)
+        .where(Order.created_at >= lo, Order.created_at < hi)
+        .group_by(entry.order_id)
+        .subquery()
     )
-    refunded_total = (
-        sa.select(sa.func.sum(-PaymentLedgerEntry.amount))
-        .where(PaymentLedgerEntry.order_id == Order.id, PaymentLedgerEntry.entry_type == LedgerEntryType.REFUND)
-        .correlate(Order).scalar_subquery()
-    )
-    # ponytail: aggregates in Python over one column-only query; move to SQL
-    # GROUP BY if a single report ever spans 100k+ orders.
+    # Remaining aggregation is in Python over one column-only query.
+    #
+    # **Measured, 2026-11-20 (10,000 orders over a year, local SQLite,
+    # scripts/capacity_probe.py; medians of five warm runs):** this query
+    # takes ~153 ms over twelve months against ~254 ms for the three
+    # correlated scalar subqueries it replaces -- about 1.7x, and it removes
+    # roughly 30,000 subquery executions per report (three per order). The
+    # saving should be larger on MySQL, where correlated subqueries are a
+    # well-known optimiser weakness; that is worth re-timing during the MySQL
+    # verification rather than assumed.
+    #
+    # **What this does not fix, stated honestly.** A twelve-month
+    # ``build_report`` is ~250 ms warm (the ~778 ms first recorded included
+    # cold query-compilation). Of that, this query is roughly a third; most of
+    # the rest is row materialisation plus ``Totals.add``, which runs about
+    # 35,000 times because every completed order is added to four buckets
+    # (overall, day, source, hour) and sometimes a fifth (table). Pushing
+    # those breakdowns into SQL would mean several more grouped queries over
+    # the most financially sensitive data in the application, for a bounded
+    # gain; it is deliberately not attempted here and is recorded as deferred
+    # work with these figures.
     return db.session.execute(
         sa.select(Order.status, Order.created_at, Order.subtotal, Order.discount_amount, Order.tax_amount,
                   Order.source, Order.table_id, Order.amount_settled,
-                  paid_total.label("paid_total"), refunded_total.label("refunded_total"))
+                  ledger.c.paid_total, ledger.c.refunded_total, ledger.c.corrected_total)
+        .outerjoin(ledger, ledger.c.order_id == Order.id)
         .where(Order.created_at >= lo, Order.created_at < hi)
     ).all()
 
@@ -203,8 +260,13 @@ def build_report(start: date, end: date, label: str) -> Report:
             if row.paid_total is not None:
                 report.prepaid += row.amount_settled
             continue
-        if row.paid_total is None:
+        if row.corrected_total is not None:
+            report.corrections += row.corrected_total
+            report.corrections_count += 1
+        outstanding = (row.subtotal - row.discount_amount + row.tax_amount) - row.amount_settled
+        if outstanding > 0:
             report.unpaid_completed += 1
+            report.outstanding_completed += outstanding
         for bucket in (report.totals, daily[row.created_at.date()], sources[row.source], hours[row.created_at.hour]):
             bucket.add(row)
         if row.table_id is not None:
@@ -223,3 +285,149 @@ def build_report(start: date, end: date, label: str) -> Report:
     report.by_table = [(table, tables[table.id]) for table in db.session.query(RestaurantTable).order_by(RestaurantTable.name)]
     report.by_hour = sorted(hours.items())
     return report
+
+# --- ADMIN-013: operational reporting ---------------------------------------------------
+#
+# Sales answer "what did we take?"; these answer "how did service go?" --
+# the three the existing data supports honestly, and no more:
+#
+#   preparation   -- how long the kitchen took, and how many were late
+#   tables        -- turnover: covers and orders per table over the range
+#   reservations  -- booked, honoured (completed), cancelled, no-shows
+#
+# Every figure comes from rows the application already writes (the kitchen
+# timestamps KITCHEN-002 stamps, orders, reservations). Nothing is
+# estimated, and a period with no data reports zero rather than a guess.
+
+LATE_PREPARATION_MINUTES = 30
+
+
+@dataclass
+class PreparationStats:
+    prepared: int
+    average_minutes: Decimal | None
+    slowest_minutes: Decimal | None
+    late: int                       # took longer than LATE_PREPARATION_MINUTES
+
+
+@dataclass
+class TableTurnover:
+    table_name: str
+    orders: int
+    covers: Decimal                 # money taken at that table, net of refunds
+    average_order: Decimal
+
+
+@dataclass
+class ReservationStats:
+    booked: int
+    honoured: int
+    cancelled: int
+    no_show: int
+    guests: int
+
+
+@dataclass
+class OperationsReport:
+    start: date
+    end: date
+    label: str
+    preparation: PreparationStats
+    tables: list
+    reservations: ReservationStats
+
+
+def _minutes(delta) -> Decimal:
+    return (Decimal(delta.total_seconds()) / Decimal("60")).quantize(Decimal("0.1"))
+
+
+def build_operations_report(start: date, end: date, label: str) -> OperationsReport:
+    from app.models.reservation import Reservation, ReservationStatus
+
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+
+    # Preparation: orders the kitchen actually timed (KITCHEN-002 stamps
+    # both ends; an order that never started cooking has no duration).
+    timed = db.session.execute(
+        sa.select(Order.preparing_at, Order.ready_at)
+        .where(Order.ready_at >= lo, Order.ready_at < hi, Order.preparing_at.isnot(None))
+    ).all()
+    durations = [ready - started for started, ready in timed if ready >= started]
+    preparation = PreparationStats(
+        prepared=len(durations),
+        average_minutes=_minutes(sum(durations, timedelta()) / len(durations)) if durations else None,
+        slowest_minutes=_minutes(max(durations)) if durations else None,
+        late=sum(1 for d in durations if d > timedelta(minutes=LATE_PREPARATION_MINUTES)),
+    )
+
+    # Turnover per table, over completed orders only -- an abandoned or
+    # cancelled order did not turn the table.
+    rows = db.session.execute(
+        sa.select(RestaurantTable.name, sa.func.count(Order.id), sa.func.coalesce(sa.func.sum(Order.total), 0))
+        .join(Order, Order.table_id == RestaurantTable.id)
+        .where(Order.created_at >= lo, Order.created_at < hi, Order.status == OrderStatus.COMPLETED)
+        .group_by(RestaurantTable.id, RestaurantTable.name)
+        .order_by(sa.func.count(Order.id).desc(), RestaurantTable.name)
+    ).all()
+    tables = []
+    for name, count, total in rows:
+        total = Decimal(str(total or "0.00"))
+        tables.append(TableTurnover(
+            table_name=name, orders=count, covers=total,
+            average_order=(total / count).quantize(Decimal("0.01")) if count else Decimal("0.00"),
+        ))
+
+    booked = db.session.execute(
+        sa.select(Reservation.status, sa.func.count(), sa.func.coalesce(sa.func.sum(Reservation.guest_count), 0))
+        .where(Reservation.reservation_date >= start, Reservation.reservation_date <= end)
+        .group_by(Reservation.status)
+    ).all()
+    by_status = {status: (count, guests) for status, count, guests in booked}
+
+    def count_of(*statuses) -> int:
+        return sum(by_status.get(s, (0, 0))[0] for s in statuses)
+
+    reservations = ReservationStats(
+        booked=sum(count for count, _ in by_status.values()),
+        honoured=count_of(ReservationStatus.COMPLETED),
+        cancelled=count_of(ReservationStatus.CANCELLED),
+        no_show=count_of(ReservationStatus.NO_SHOW),
+        guests=sum(guests for _, guests in by_status.values()),
+    )
+    return OperationsReport(start=start, end=end, label=label, preparation=preparation,
+                            tables=tables, reservations=reservations)
+
+# --- menu performance: what actually sold ---------------------------------------------
+
+
+@dataclass
+class ItemSales:
+    name: str
+    quantity: int
+    revenue: Decimal           # at the prices the orders were charged
+
+
+def top_items(start: date, end: date, limit: int = 10) -> list[ItemSales]:
+    """Best-selling dishes over a period, by quantity.
+
+    Computed from the order lines' **snapshots**, so a dish whose price has
+    since changed -- or which has been renamed or withdrawn from the menu --
+    still reports what it actually earned. Completed orders only: an
+    abandoned order sold nothing.
+    """
+    rows = db.session.execute(
+        sa.select(OrderItem.item_name_snapshot,
+                  sa.func.sum(OrderItem.quantity),
+                  sa.func.coalesce(sa.func.sum(OrderItem.line_total), 0))
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(Order.created_at >= datetime.combine(start, datetime.min.time()),
+               Order.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+               Order.status == OrderStatus.COMPLETED)
+        .group_by(OrderItem.item_name_snapshot)
+        .order_by(sa.func.sum(OrderItem.quantity).desc(), OrderItem.item_name_snapshot)
+        .limit(limit)
+    ).all()
+    return [ItemSales(name=name, quantity=int(quantity or 0),
+                      revenue=Decimal(str(revenue or "0.00")))
+            for name, quantity, revenue in rows]

@@ -25,7 +25,8 @@ from app.services.tables import (
     list_tables,
     update_table,
 )
-from app.utils.authorization import get_current_user, require_role
+from app.utils.authorization import get_current_user
+from app.utils.permissions import Permission, permission_required
 from app.utils.request_meta import client_ip, user_agent
 
 tables_bp = Blueprint("tables", __name__)
@@ -52,7 +53,7 @@ def _flash_errors(exc: TableError) -> None:
 
 
 @tables_bp.get("/staff/tables")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.TABLES_OPERATE)
 def board():
     tables = list_tables()
     counts = {status: sum(t.status == status for t in tables) for status in TableStatus}
@@ -67,7 +68,7 @@ def board():
 
 
 @tables_bp.post("/staff/tables/<int:table_id>/status")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.TABLES_OPERATE)
 def set_status(table_id: int):
     table = _get_table(table_id)
     form = TableStatusForm()
@@ -75,7 +76,7 @@ def set_status(table_id: int):
         flash("Could not update the table.", "error")
         return redirect(url_for("tables.board"))
     try:
-        change_table_status(table, form.status.data, audit=lambda previous: _audit(
+        change_table_status(table, form.status.data, actor=get_current_user(), audit=lambda previous: _audit(
             AuditEvent.TABLE_STATUS_CHANGED, {"table_id": table.id, "from": previous.value, "to": table.status.value}))
     except TableError as exc:
         _flash_errors(exc)
@@ -85,13 +86,13 @@ def set_status(table_id: int):
 
 
 @tables_bp.route("/admin/tables/new", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.TABLES_MANAGE)
 def new():
     form = TableForm()
     if form.validate_on_submit():
         try:
             table = create_table(form.name.data, form.capacity.data,
-                                 audit=lambda t: _audit(AuditEvent.TABLE_CREATED, {"table_id": t.id}))
+                                 actor=get_current_user(), audit=lambda t: _audit(AuditEvent.TABLE_CREATED, {"table_id": t.id}))
         except TableError as exc:
             _flash_errors(exc)
         else:
@@ -101,14 +102,14 @@ def new():
 
 
 @tables_bp.route("/admin/tables/<int:table_id>/edit", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.TABLES_MANAGE)
 def edit(table_id: int):
     table = _get_table(table_id)
     form = TableForm(obj=table)
     if form.validate_on_submit():
         try:
             update_table(table, form.name.data, form.capacity.data,
-                         audit=lambda t: _audit(AuditEvent.TABLE_UPDATED, {"table_id": t.id}))
+                         actor=get_current_user(), audit=lambda t: _audit(AuditEvent.TABLE_UPDATED, {"table_id": t.id}))
         except TableError as exc:
             db.session.refresh(table)
             _flash_errors(exc)

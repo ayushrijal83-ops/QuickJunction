@@ -19,7 +19,8 @@ from app.models.menu_item import MenuItem
 from app.models.user import Role
 from app.services.audit import record_event
 from app.services.menu import list_admin_menu_items, set_availability
-from app.utils.authorization import get_current_user, require_role
+from app.utils.authorization import get_current_user
+from app.utils.permissions import Permission, permission_required
 from app.utils.request_meta import client_ip, user_agent
 
 staff_menu_bp = Blueprint("staff_menu", __name__, url_prefix="/staff/menu")
@@ -28,13 +29,13 @@ _STATES = {"1": True, "0": False}
 
 
 @staff_menu_bp.get("")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.MENU_VIEW)
 def availability_list():
     return render_template("staff/menu.html", items=list_admin_menu_items())
 
 
 @staff_menu_bp.post("/<int:item_id>/availability")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.MENU_AVAILABILITY)
 def set_item_availability(item_id: int):
     available = _STATES.get(request.form.get("available", ""))
     if available is None:

@@ -37,7 +37,7 @@ def test_1_browser_404_is_html(client, db):
     assert response.mimetype == "text/html"
     body = response.get_data(as_text=True)
     assert "We could not find that page" in body
-    assert "Quick Junction" in body          # extends base.html
+    assert "TAVORA" in body          # extends base.html
 
 
 def test_1b_api_404_is_still_json(client, db):

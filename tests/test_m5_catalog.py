@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from flask import g
 from sqlalchemy.exc import IntegrityError
 
+from app.utils.permissions import PermissionDenied
 from app.extensions import db as _db
 from app.models.audit_log import AuditEvent, AuditLog
 from app.models.category import Category, CategoryTranslation
@@ -128,7 +129,9 @@ def test_profile_default_locale_vocabulary_is_enforced(db):
 
 def profile_form(**overrides):
     data = {"name": "Thakali Ghar", "tagline": "Dal bhat, done properly", "address": "Lakeside, Pokhara",
-            "phone": "+977 61 000000", "email": "hello@thakali.example", "default_locale": "ne"}
+            "phone": "+977 61 000000", "email": "hello@thakali.example", "default_locale": "ne",
+            # D-POS-02: the form now carries the till's paper roll.
+            "receipt_paper_width": "80mm"}
     data.update(overrides)
     return data
 
@@ -176,8 +179,8 @@ def test_only_admins_reach_the_profile(app, db, role, status):
 
 def test_profile_service_refuses_non_admin_actors(app, db):
     staff = make_user(username="cook", email="cook@example.com", role=Role.STAFF)
-    with pytest.raises(RestaurantError):
-        update_restaurant(staff, RestaurantInput("X", None, None, None, None, "en"))
+    with pytest.raises(PermissionDenied):  # DC1 (AUTH-009): an authorization refusal now (branch.profile.manage)
+        update_restaurant(staff, RestaurantInput("X", None, None, None, None, "en", "80mm"))
 
 
 def test_profile_post_cannot_target_another_row(app, db):
@@ -228,13 +231,13 @@ def test_customer_pages_show_the_restaurant_and_ops_pages_the_software(app, clie
     home = body(req(client, "get", "/"))
     assert "<title>Thakali Ghar &mdash; Dal bhat, done properly</title>" in home
     assert 'aria-label="Thakali Ghar home"' in home
-    assert "+977 61 000000" in home and "Powered by Quick Junction" in home
+    assert "+977 61 000000" in home and "Powered by TAVORA" in home
     menu = body(req(client, "get", "/menu"))
     assert "<title>Menu &mdash; Thakali Ghar</title>" in menu
 
     staff_client, _ = signed_in(app, "cook", Role.STAFF)
     ops = body(req(staff_client, "get", "/staff/menu"))
-    assert 'aria-label="Quick Junction home"' in ops and "Thakali Ghar &middot; Operations console" in ops
+    assert 'aria-label="TAVORA home"' in ops and "Thakali Ghar &middot; Operations console" in ops
 
 
 def test_unconfigured_installation_shows_no_invented_restaurant(client, db):
@@ -242,8 +245,8 @@ def test_unconfigured_installation_shows_no_invented_restaurant(client, db):
     no contact details, no demo text."""
     seed_profile(name=DEFAULT_RESTAURANT_NAME)
     page = body(req(client, "get", "/"))
-    assert DEFAULT_RESTAURANT_NAME == "Quick Junction"
-    assert "&copy; Quick Junction</span>" in page and "Powered by" not in page
+    assert DEFAULT_RESTAURANT_NAME == "TAVORA"
+    assert "&copy; TAVORA</span>" in page and "Powered by" not in page
     assert "Demo" not in page and "bi-geo-alt" not in page and "bi-telephone" not in page
 
 
@@ -824,7 +827,7 @@ def test_repeating_a_state_writes_no_second_audit_row(app, db):
 def test_availability_service_refuses_customers(db):
     item = make_menu_item()
     customer = make_user(username="cust", email="cust@example.com")
-    with pytest.raises(MenuItemError):
+    with pytest.raises(PermissionDenied):  # DC1 (AUTH-009): an authorization refusal now (menu.availability)
         set_availability(customer, item.id, False)
     assert fresh(item).is_available is True
 

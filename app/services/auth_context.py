@@ -8,11 +8,35 @@ branch assignment with their stored roles (O2, O3.3).
 the request, through ``get_current_user()`` and therefore through its
 session, deactivation, pending-staff and session-version rules, unchanged.
 
-**Context resolution only.** Nothing calls this module yet. It grants and
-revokes nothing: ``COMPATIBILITY_GRANTS``, ``permissions_for()``,
-``has_permission()``, the empty role grant maps, every decorator, route and
-service, and ``auth_context_for_user()`` / ``current_auth_context()``
-(still membership-blind, as tests/test_permissions.py pins) are unchanged.
+**Corrected 2026-11-22.** The paragraph that stood here said "Nothing
+calls this module yet", that the role grant maps were empty, and that
+``permissions_for()`` "still unions the global-role compatibility
+grants". All three were true when O3.4 shipped and none is true now --
+AUTH-006, AUTH-007 and AUTH-009 landed after it was written, and the last
+one stated the **opposite** of the rule ``permissions_for()`` actually
+follows. A reader deciding "is membership authorization live?" from this
+file got the wrong answer. The text is replaced rather than annotated,
+because a security module's docstring is read as a statement of fact.
+
+**What is true today**, verified by probe and pinned by
+``tests/test_o3_enforcement_state.py``:
+
+- **This module is called in production.** ``app.services.access`` resolves
+  through it on every ``authorize()``, and ``app.services.authz_shadow``
+  resolves through it on every shadowed route.
+- **The role grant maps are populated** (AUTH-007): Owner 27, Organization
+  Admin 26, Branch Manager 14, Branch Staff 10.
+- **``permissions_for()`` answers from the membership role alone.** It does
+  **not** union the compatibility grants and has no global-role fallback,
+  which is what stops a Branch Manager reaching ``refunds.create``.
+- **Service-level authorization is live** (AUTH-009): ``authorize()`` ->
+  ``has_permission()`` -> ``permissions_for()`` decides, and services such
+  as ``place_staff_order`` call it.
+- **Route-level enforcement is still off** (AUTH-008): ``require_role``
+  decides on ``users.role`` alone and the shadow evaluator's answer is
+  discarded. That is the part awaiting D-AUTH-05.
+- Branch Staff grants are **identical** to ``COMPATIBILITY_GRANTS[STAFF]``,
+  so AUTH-007 changed no Staff account's effective permissions.
 
 Policy (approved for O3.4; the four workforce roles since AUTH-006):
 
@@ -49,11 +73,13 @@ Policy (approved for O3.4; the four workforce roles since AUTH-006):
   unique index migration ``6c2d9e4f7a13`` adds.
 
 **AUTH-006 recognizes Owner and Manager; it does not grant them anything.**
-The membership policy stays authoritative for permissions and stays inert:
-``ORGANIZATION_ROLE_GRANTS`` / ``BRANCH_ROLE_GRANTS`` are still empty,
-``permissions_for()`` still unions the global-role compatibility grants
-(AUTH-007), no route authorizes through this context (AUTH-008) and no
-service re-checks it (AUTH-009). An Owner or Manager account therefore
+Not because the policy is inert -- it is not, see the correction above --
+but because **no code path creates an Owner or Manager account**: not
+``flask create-admin``, not ``app/services/accounts.py``, not
+``/admin/accounts``, not ``scripts/seed_demo.py``. The roles exist in the
+enum and the schema accepts them; nothing writes them. ``require_role``
+lists only STAFF and ADMIN (AUTH-008), so even if one existed every route
+would refuse it. An Owner or Manager account therefore
 resolves correctly here and is still refused by every route gate and service
 check, which list only STAFF and ADMIN -- fail-closed, and the reason the
 shadow evaluator records a disagreement for every workforce route such an

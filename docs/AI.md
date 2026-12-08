@@ -32,8 +32,27 @@
 > V3 adapter exists, and runtime behaviour is unchanged.** See §13.
 
 
-Everything here runs **locally and offline**. No external LLM API, no paid
-service, no network call at inference time, no GPU, no API key.
+Everything **in this document** runs locally and offline: no external LLM
+API, no paid service, no network call at inference time, no GPU, no API
+key. That is a statement about the **local Qwen recommendation model**,
+which is what this document describes, and it remains true — test 13
+enforces it by grep.
+
+> **There is now a second, separate AI path (DC8, 2026-11-20).** Google
+> Gemini powers the Owner/Admin **business assistant** (AI-002…AI-009): a
+> cloud service, with an API key, that leaves the premises. It is
+> deliberately not described here, because mixing the two would make it
+> impossible to say which guarantee applies to which. It lives in
+> `app/services/ai_provider.py` and `app/services/ai_assistant.py`, is
+> **off unless `AI_ENABLED` is set**, is restricted to the Owner and
+> Organization Admin, sends **aggregates only and no personal data**, and
+> has **never been called against the real service** from any environment
+> used so far. Its key handling and data boundary are documented in
+> `docs/SECURITY.md` (the AI section) and its requirements in
+> `docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md` (AI-002–AI-009).
+>
+> The local path described below is unaffected: it gains no key, makes no
+> network call, and its offline test is unchanged.
 
 > **The LLM is not the source of truth.** The deterministic recommendation
 > engine (`app/services/recommendations.py`, M06) decides what a customer may
@@ -102,7 +121,7 @@ machine has a broken TensorFlow installation (its `protobuf` predates
 `runtime_version`), and `transformers` imports TensorFlow opportunistically
 from `image_transforms` — an entirely unrelated code path. Without these
 flags, importing `transformers` *or* `peft` raises `ImportError` before any
-Quick Junction code runs. Setting them is not cosmetic; nothing loads
+TAVORA code runs. Setting them is not cosmetic; nothing loads
 without it.
 
 ## 3. Dataset
@@ -579,7 +598,7 @@ In every failing case `/recommendations` was unaffected and
 The explanation page now renders two labelled panels side by side:
 
 - **Left, green border — "Why this item was recommended"**, badged
-  *Calculated by Quick Junction*. Price, cuisine, dietary type, spice level
+  *Calculated by TAVORA*. Price, cuisine, dietary type, spice level
   and match, each annotated against the customer's stated preference
   ("matches your preference" / "you prefer Indian"). Read straight from the
   `MenuItem` row and the engine.
@@ -609,7 +628,7 @@ The accurate statement, unchanged:
 > hand-authored instruction dataset. We fine-tuned the model locally using
 > parameter-efficient **LoRA** training (0.84 % of parameters), evaluated the
 > resulting adapter against held-out scenarios, and integrated the resulting
-> local adapter into Quick Junction as an **explanation component**.
+> local adapter into TAVORA as an **explanation component**.
 
 The quality limitations recorded in §11.5 still stand: V2 fixed the
 sycophancy that made V1 unsafe to show, but its prose can still be garbled or

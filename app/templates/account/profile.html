@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Your details &mdash; {{ restaurant.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-6">
+    <h1 class="h4 mb-3">Your details</h1>
+    <p class="text-secondary small">
+      Your username and email. Changing your email does not change how you sign in &mdash;
+      you still sign in with your username.
+    </p>
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+        <form method="post" novalidate>
+          {{ form.csrf_token(id=False) if form.csrf_token }}
+          <div class="mb-3">
+            {{ form.username.label(class="form-label") }}
+            {{ form.username(class="form-control" ~ (" is-invalid" if form.username.errors else ""), autocomplete="username") }}
+            {% for error in form.username.errors %}<div class="invalid-feedback">{{ error }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.email.label(class="form-label") }}
+            {{ form.email(class="form-control" ~ (" is-invalid" if form.email.errors else ""), autocomplete="email") }}
+            {% for error in form.email.errors %}<div class="invalid-feedback">{{ error }}</div>{% endfor %}
+          </div>
+          <dl class="row small text-secondary mb-3">
+            <dt class="col-5 fw-normal">Account type</dt><dd class="col-7">{{ user.role.value | capitalize }}</dd>
+          </dl>
+          <div class="d-grid">{{ form.submit(class="btn btn-primary") }}</div>
+        </form>
+      </div>
+    </div>
+    <p class="small mt-3 mb-0">
+      <a href="{{ url_for('account.password') }}">Change your password</a> &middot;
+      <a href="{{ url_for('account.index') }}">Back to your dashboard</a>
+    </p>
+  </div>
+</div>
+{% endblock %}

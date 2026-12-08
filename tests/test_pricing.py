@@ -22,7 +22,7 @@ from app.services.payment_ledger import record_ledger_payment, refund_ledger_pay
 from app.services.pricing import PricingError, apply_discount, current_settings, price, update_settings
 from app.services.sales import build_report
 from app.utils.clock import db_today
-from tests.conftest import csrf_token, make_user, rejected_by_check_constraint
+from tests.conftest import admin_actor, csrf_token, make_user, rejected_by_check_constraint
 from tests.test_restaurant_ops import customer, place, set_status
 
 PASSWORD = "correct-horse-1"
@@ -292,7 +292,7 @@ def test_refunds_still_bounded_by_the_actual_payment(db):
     order = apply_discount(thousand(), "fixed", "100", "voucher", cook)
     payment = record_ledger_payment(order, order.total, "cash", cook)
     assert order.total == D("1017.00")  # 1000 - 100 voucher, + 13 % tax on 900
-    refund_ledger_payment(payment, order.total, "full refund", cook)
+    refund_ledger_payment(payment, order.total, "full refund", admin_actor())
     update_order_status(order, OrderStatus.CANCELLED)  # fully refunded -> cancellable
     assert order.status == OrderStatus.CANCELLED
 

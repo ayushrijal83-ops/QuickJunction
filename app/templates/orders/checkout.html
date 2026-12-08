@@ -102,7 +102,7 @@
             </div>
           {% else %}
             <form method="post" action="{{ url_for('orders.checkout_submit') }}">
-              {{ form.csrf_token }}
+              {{ form.csrf_token(id=False) if form.csrf_token }}
               <fieldset class="mb-3">
                 <legend class="qj-eyebrow mb-2">Order type</legend>
                 {% for source in sources %}

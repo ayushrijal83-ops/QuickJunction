@@ -2,11 +2,20 @@
 is *meant* to hold, written down and checked -- and **inert**.
 
 **Nothing enforces this module.** Every authorization decision is still made
-the way it was before O3.5: ``require_role`` on ``users.role`` for routes,
-and ``permissions_for()`` from ``COMPATIBILITY_GRANTS`` (the role grant maps
-stay empty). ``tests/test_role_matrix.py`` proves that importing this module
-changes no grant, map or answer, and that building the application does not
-load it.
+the way it was before O3.5: ``require_role`` on ``users.role``, for routes
+and services alike. ``tests/test_role_matrix.py`` proves that importing this
+module changes no grant, map or answer.
+
+Since AUTH-007 (D-AUTH-02) this policy *is* what the runtime grant maps say:
+``ORGANIZATION_ROLE_GRANTS`` / ``BRANCH_ROLE_GRANTS`` in
+``app/utils/permissions.py`` mirror the allowed sets below, and
+``permissions_for()`` answers from them and from nothing else -- no union
+with ``COMPATIBILITY_GRANTS``, no global-role fallback. They are a mirror
+rather than an import because that module cannot import this one (this one
+imports it) and because this module's import-time validation must not become
+an application-startup failure; ``tests/test_permission_resolution.py`` pins
+the two together in both directions so they cannot drift. **Enforcement is
+still off regardless:** no route and no service reads those maps either.
 
 Since O3.6 it does have **one reader**: ``app/services/authz_shadow.py``
 evaluates this policy in shadow mode (AUTH-011, D-AUTH-05) alongside the
@@ -31,12 +40,14 @@ What the module holds:
   through another.
 
 The names deliberately differ from ``ORGANIZATION_ROLE_GRANTS`` /
-``BRANCH_ROLE_GRANTS`` (the runtime maps ``permissions_for()`` reads). Moving
-this policy into the runtime -- and deciding whether role grants then add to
-or replace the global-role compatibility grants, which ``users.role`` an
-Owner or a Manager holds, and how the restrictions are enforced -- belongs
-to later O3 milestones. Until then the O3.4 resolver keeps refusing a
-stored ``owner`` (``unexpected_owner``) and ``manager`` (``role_mismatch``).
+``BRANCH_ROLE_GRANTS`` (the runtime maps ``permissions_for()`` reads), which
+keeps the authoritative specification and its runtime mirror distinguishable
+in every diff and traceback. The questions that used to be deferred here are
+decided: role grants **replace** the compatibility grants (D-AUTH-02,
+AUTH-007), and an Owner holds ``users.role`` ``owner`` and a Branch Manager
+``manager`` (D-AUTH-01, AUTH-006). What remains for later O3 milestones is
+enforcement: routes (AUTH-008), services (AUTH-009), the target-aware
+restrictions R1--R3 (AUTH-012) and the R5 discount cap (AUTH-013).
 
 The policy is checked when the module is imported; a definition that is
 incomplete, contradictory, out of scope or claims to be enforced raises
@@ -255,6 +266,7 @@ _OWNER = RolePolicy(
         P.ORDERS_VIEW, P.ORDERS_MANAGE, P.PAYMENTS_RECORD, P.PAYMENTS_VIEW, P.REFUNDS_CREATE,
         P.DISCOUNTS_APPLY, P.SETTINGS_PRICING_MANAGE, P.MENU_VIEW, P.MENU_AVAILABILITY,
         P.INVENTORY_VIEW, P.INVENTORY_RECORD, P.INVENTORY_ADJUST, P.RESERVATIONS_MANAGE, P.REPORTS_VIEW,
+        P.AI_USE,                      # AI-004: Owner and Organization Admin only
     }),
     denied=frozenset(),
     discount_cap=DiscountCap.ADMIN_MAXIMUM,
@@ -270,6 +282,7 @@ _ADMIN = RolePolicy(
         P.ORDERS_VIEW, P.ORDERS_MANAGE, P.PAYMENTS_RECORD, P.PAYMENTS_VIEW, P.REFUNDS_CREATE,
         P.DISCOUNTS_APPLY, P.SETTINGS_PRICING_MANAGE, P.MENU_VIEW, P.MENU_AVAILABILITY,
         P.INVENTORY_VIEW, P.INVENTORY_RECORD, P.INVENTORY_ADJUST, P.RESERVATIONS_MANAGE, P.REPORTS_VIEW,
+        P.AI_USE,                      # AI-004: Owner and Organization Admin only
     }),
     denied=frozenset({
         P.ORGANIZATION_OWNER_MANAGE,   # Owner-only authority
@@ -292,6 +305,7 @@ _MANAGER = RolePolicy(
         P.ORGANIZATION_VIEW, P.ORGANIZATION_OWNER_MANAGE, P.ORGANIZATION_ADMINS_MANAGE,
         P.ORGANIZATION_MEMBERS_MANAGE,   # no inviting members
         P.ACCOUNTS_MANAGE, P.MENU_MANAGE, P.INVENTORY_MANAGE, P.AUDIT_VIEW,
+        P.AI_USE,                        # AI-004: Owner and Organization Admin only
         # branch scope, denied by decision
         P.REFUNDS_CREATE,                # no refunds
         P.BRANCH_MEMBERS_MANAGE,         # no assigning members
@@ -309,6 +323,7 @@ _STAFF = RolePolicy(
     denied=frozenset({
         P.ORGANIZATION_VIEW, P.ORGANIZATION_OWNER_MANAGE, P.ORGANIZATION_ADMINS_MANAGE,
         P.ORGANIZATION_MEMBERS_MANAGE, P.ACCOUNTS_MANAGE, P.MENU_MANAGE, P.INVENTORY_MANAGE, P.AUDIT_VIEW,
+        P.AI_USE,                        # AI-004: Owner and Organization Admin only
         P.BRANCH_MEMBERS_MANAGE, P.BRANCH_PROFILE_MANAGE, P.TABLES_MANAGE, P.PAYMENTS_VIEW,
         P.REFUNDS_CREATE, P.SETTINGS_PRICING_MANAGE, P.INVENTORY_ADJUST, P.REPORTS_VIEW,
     }),

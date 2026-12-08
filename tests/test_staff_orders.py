@@ -360,7 +360,11 @@ def test_17_staff_route_errors_do_not_expose_internals(app, client, db, monkeypa
     def _boom():
         raise RuntimeError("should never reach the client")
 
-    monkeypatch.setattr(staff_routes, "list_orders_for_staff", _boom)
+    # POS-014 replaced the unbounded list_orders_for_staff with the paged
+    # query; this patches whatever the queue actually calls, so the test
+    # keeps asserting the thing it is about -- that an unexpected failure
+    # reaches the client as a generic 500.
+    monkeypatch.setattr(staff_routes, "list_orders_for_staff_page", _boom)
     make_and_login(client, Role.STAFF, "error_staff")
 
     resp = client.get("/staff/orders")

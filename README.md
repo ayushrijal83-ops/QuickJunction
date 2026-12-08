@@ -1,4 +1,4 @@
-# Quick Junction
+# TAVORA
 
 A restaurant-management web application: menu browsing, cart and checkout,
 staff order fulfilment, a deterministic recommendation engine, and a locally
@@ -29,7 +29,7 @@ data**): `scripts\reset_database.bat`. Problems: the guide's Troubleshooting sec
 
 ---
 
-## 1. What Quick Junction is
+## 1. What TAVORA is
 
 A final-year-project-scale but production-shaped Flask application covering
 the full restaurant ordering lifecycle:
@@ -282,7 +282,7 @@ Optional AI settings (all have working defaults):
 
 ```bash
 flask db upgrade                            # apply
-flask db current                            # should print f3a6d9b2e8c5 (head)
+flask db current                            # should print c3a9e5d17f64 (head)
 flask db downgrade                          # roll back one
 ```
 
@@ -295,7 +295,9 @@ guesses, and its guesses can drop columns.
 pytest
 ```
 
-**725 tests** (final version). The suite uses in-memory SQLite (and a temporary on-disk
+**The test suite** (see `docs/STATUS.md` for the current figure, which this
+line deliberately no longer duplicates -- it was wrong within a week of
+being written). The suite uses in-memory SQLite (and a temporary on-disk
 SQLite for the migration tests), so it needs no MySQL server and touches no
 real data. The language model is disabled in the testing configuration and is
 never loaded by the suite.
@@ -349,7 +351,7 @@ A five-minute demo path:
 
 ## 15. New machine / handoff setup
 
-The complete sequence for a developer setting Quick Junction up from scratch.
+The complete sequence for a developer setting TAVORA up from scratch.
 Steps 1-4 and 6-9 are **required**; the rest depend on whether you need the AI
 explanation feature.
 

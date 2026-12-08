@@ -116,7 +116,7 @@ def test_the_shadow_route_map_matches_the_pinned_route_permissions():
     baseline, so this equality is what keeps the application's map from
     drifting away from the routes it claims to cover."""
     assert dict(ROUTE_PERMISSIONS) == ROUTE_PERMISSION
-    assert len(ROUTE_PERMISSIONS) == 54
+    assert len(ROUTE_PERMISSIONS) == 73   # + DC1 role change, DC6 ledger, DC3 POS, DC5 admin, DC7 inventory, DC8 assistant, DC9 organization, DC10 booking times and logo
 
 
 def test_every_mapped_route_is_actually_served(app):
@@ -153,7 +153,7 @@ def test_head_is_not_a_back_door_into_the_map():
 def test_get_and_post_lookups_are_unchanged():
     """The map itself did not move: every pinned pair still answers exactly
     as before, and nothing was duplicated into it."""
-    assert len(ROUTE_PERMISSIONS) == 54
+    assert len(ROUTE_PERMISSIONS) == 73   # + DC1 role change, DC6 ledger, DC3 POS, DC5 admin, DC7 inventory, DC8 assistant, DC9 organization, DC10 booking times and logo
     for key, permission in ROUTE_PERMISSIONS.items():
         assert permission_for(key) is permission, key
 
@@ -416,20 +416,68 @@ def test_the_whole_workforce_route_matrix_agrees_on_a_healthy_installation(db, c
         (row.user_id, row.metadata_json) for row in _disagreements()]
 
 
-def test_allow_then_shadow_deny_is_recorded_without_changing_the_response(db, client):
-    """An admin whose membership was revoked: today's gate still admits them
-    (it reads users.role), the new policy fails closed. Exactly the signal
-    shadow mode exists to surface."""
+def _revoke(user):
+    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
+                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": user.id})
+    _db.session.commit()
+
+
+def test_what_shadow_mode_recorded_is_now_refused(db, client):
+    """**Before AUTH-008** (route enforcement): an admin whose membership was
+    revoked was still admitted -- the gate read ``users.role`` -- and shadow
+    mode recorded the disagreement. That was the signal D-AUTH-05 collected
+    before enforcement.
+
+    **After:** the gate *is* the membership policy, so the same request is
+    refused with the D-AUTH-04 403, and there is no disagreement left to
+    record: authoritative and policy answers are one decision now."""
     w = build_world()
     admin = w.accounts["admin"]
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    _revoke(admin)
 
     sign_in(client, admin)
     response = client.get("/admin/payments")
 
-    assert response.status_code == 200, "the authoritative decision must be untouched"
+    assert response.status_code == 403
+    assert response.get_json()["error"]["code"] == "workplace_access_unverified"
+    assert _disagreements() == []
+
+
+def test_workforce_routes_no_longer_invoke_the_shadow_evaluator(db, client, monkeypatch):
+    """**Before AUTH-008** this substituted an "allow everything" policy and
+    proved the gate's denial stood while the disagreement was recorded.
+
+    **After:** workforce routes are gated by ``permission_required`` and do
+    not call the shadow evaluator at all (its evidence role ended when
+    enforcement began, and the bidirectional parity tests now catch any
+    policy/grant-map drift at test time). A substituted evaluator is never
+    consulted and cannot change any answer."""
+    w = build_world()
+    calls = []
+
+    def allow_everything(user, permission, *, target_user_id=None):
+        calls.append(permission)
+        return ShadowDecision(allowed=True, permission=permission, reason="allowed",
+                              actor_id=user.id, global_role=user.role,
+                              organization_id=1, branch_id=1, branch_role=BranchRole.MANAGER)
+
+    monkeypatch.setattr(authz_shadow, "evaluate", allow_everything)
+    sign_in(client, w.accounts["staff"])
+    assert client.get("/admin/payments").status_code == 403, "the enforced denial stands"
+    assert calls == []
+    assert _disagreements() == []
+
+
+def test_shadow_check_still_records_a_disagreement_when_called(db):
+    """The evaluator itself is intact: handed an authoritative answer that
+    differs from the policy, it writes exactly the row it always wrote."""
+    w = build_world()
+    admin = w.accounts["admin"]
+    _revoke(admin)
+
+    decision = shadow_check(admin, True, route="GET /admin/payments")
+
+    assert decision.allowed is False
     (row,) = _disagreements()
     assert row.user_id == admin.id and row.success is True
     assert '"authoritative_allowed": true' in row.metadata_json
@@ -437,29 +485,6 @@ def test_allow_then_shadow_deny_is_recorded_without_changing_the_response(db, cl
     assert '"reason": "context_revoked_membership"' in row.metadata_json
     assert '"permission": "payments.view"' in row.metadata_json
     assert '"route": "GET /admin/payments"' in row.metadata_json
-
-
-def test_deny_then_shadow_allow_is_recorded_without_changing_the_response(db, client, monkeypatch):
-    """The other direction. No data today can produce it -- a Manager cannot
-    be resolved until AUTH-006 -- so the policy answer is substituted, which
-    is exactly the comparison branch under test."""
-    w = build_world()
-    staff = w.accounts["staff"]
-
-    def allow_everything(user, permission, *, target_user_id=None):
-        return ShadowDecision(allowed=True, permission=permission, reason="allowed",
-                              actor_id=user.id, global_role=user.role,
-                              organization_id=1, branch_id=1, branch_role=BranchRole.MANAGER)
-
-    monkeypatch.setattr(authz_shadow, "evaluate", allow_everything)
-    sign_in(client, staff)
-    response = client.get("/admin/payments")
-
-    assert response.status_code == 403, "the authoritative denial must stand"
-    (row,) = _disagreements()
-    assert '"authoritative_allowed": false' in row.metadata_json
-    assert '"shadow_allowed": true' in row.metadata_json
-    assert '"membership_role": "manager"' in row.metadata_json
 
 
 def test_routes_with_no_mapped_permission_are_not_shadowed(db, client):
@@ -500,27 +525,37 @@ def test_a_recorded_disagreement_changes_no_other_row(db, client):
     membership, assignment, role, account or financial row moves."""
     w = build_world()
     admin = w.accounts["admin"]
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    _revoke(admin)
     before = _snapshot()
 
-    sign_in(client, admin)
-    assert client.get("/admin/payments").status_code == 200
+    # Called directly since AUTH-008 (workforce routes no longer shadow).
+    shadow_check(admin, True, route="GET /admin/payments")
     assert len(_disagreements()) == 1
 
     assert _snapshot() == before
 
 
 def test_shadow_mode_grants_nothing_at_runtime():
-    """Enforcement is not enabled: the maps permissions_for() reads are still
-    empty, so no shadow answer can leak into a real grant."""
-    from app.utils.permissions import BRANCH_ROLE_GRANTS, ORGANIZATION_ROLE_GRANTS, permissions_for
+    """A shadow decision never becomes a grant.
 
-    assert all(g == frozenset() for g in ORGANIZATION_ROLE_GRANTS.values())
-    assert all(g == frozenset() for g in BRANCH_ROLE_GRANTS.values())
+    **Before AUTH-008** that was true because nothing read the runtime grant
+    maps. Since AUTH-008 the maps *are* what routes and services enforce
+    (through ``app.services.access``), so the guarantee is now that the
+    shadow evaluator's own answer is never consulted by any gate -- it reads
+    the policy module directly and only ever records -- and that the two
+    agree, the Manager case D-AUTH-02 names refused on both sides."""
+    from app.utils.permissions import BRANCH_ROLE_GRANTS, has_permission, permissions_for
+
     context = _context(Role.STAFF, branch_role=BranchRole.MANAGER)
+    # The shadow evaluator and the permission layer now agree -- and agree on
+    # a denial for the permission a Manager must never regain.
+    assert P.REFUNDS_CREATE not in BRANCH_ROLE_GRANTS[BranchRole.MANAGER]
     assert P.REFUNDS_CREATE not in permissions_for(context)
+    assert decide(context, P.REFUNDS_CREATE).allowed is False
+    assert not has_permission(context, P.REFUNDS_CREATE)
+    # A shadow decision is still a record, not an authorization: it carries
+    # no grant of its own, and the authoritative gate never consults it.
+    assert decide(context, P.ORDERS_VIEW).allowed is True
 
 
 def test_a_refund_still_behaves_exactly_as_before(db, client):
@@ -567,15 +602,14 @@ def test_an_audit_failure_leaves_the_request_untouched(db, client, monkeypatch):
     monkeypatch.setattr(authz_shadow, "record_disagreement", explode)
     w = build_world()
     admin = w.accounts["admin"]
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    _revoke(admin)
 
-    sign_in(client, admin)
-    assert client.get("/admin/payments").status_code == 200
+    # Called directly since AUTH-008; the failure is swallowed, not raised.
+    assert shadow_check(admin, True, route="GET /admin/payments") is None
     assert _disagreements() == []
-    # The next request still works -- the session was not left broken.
-    assert client.get("/admin/reports").status_code == 200
+    # The session the caller goes on to use was not left broken.
+    sign_in(client, w.accounts["staff"])
+    assert client.get("/staff/orders").status_code == 200
 
 
 def test_shadow_check_returns_none_outside_a_mapped_route(db):
@@ -588,30 +622,35 @@ def test_shadow_check_returns_none_outside_a_mapped_route(db):
 
 
 def test_the_shadow_evaluation_costs_two_selects(db, client):
-    """Performance: the account is already loaded by get_current_user, so the
-    only cost is the resolver's two column-only SELECTs -- no N+1, no extra
-    round trip per permission."""
+    """Performance, re-pointed by AUTH-008: the resolver's two column-only
+    SELECTs used to be shadow mode's cost; they are now enforcement's -- and
+    still exactly two per request, however many times the route gate and the
+    services behind it ask (``app.services.access`` memoises per request).
+    No N+1, no extra round trip per permission."""
     statements: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
         statements.append(" ".join(statement.split()))
 
     w = build_world()
-    sign_in(client, w.accounts["admin"])
     event.listen(_db.engine, "before_cursor_execute", record)
     try:
+        sign_in(client, w.accounts["admin"])
+        g.pop("current_user", None)
+        # A page whose gate, whose services and whose navigation all ask.
         client.get("/admin/payments")
-        with_shadow = [s for s in statements if s.upper().startswith("SELECT")]
+        workforce = [s for s in statements if s.upper().startswith("SELECT")]
         statements.clear()
-        client.get("/account/")          # no mapped permission: not shadowed
-        without_shadow = [s for s in statements if s.upper().startswith("SELECT")]
+        _as(client, w.accounts["customer"])
+        client.get("/menu")              # a customer: no workforce context at all
+        customer = [s for s in statements if s.upper().startswith("SELECT")]
     finally:
         event.remove(_db.engine, "before_cursor_execute", record)
 
-    resolver_queries = [s for s in with_shadow
+    resolver_queries = [s for s in workforce
                         if "FROM organization_memberships" in s or "FROM installation" in s]
     assert len(resolver_queries) == 2, resolver_queries
-    assert not [s for s in without_shadow if "FROM organization_memberships" in s]
+    assert not [s for s in customer if "FROM organization_memberships" in s]
 
 
 def test_a_denied_outsider_costs_no_query_at_all(db, client):
@@ -641,11 +680,8 @@ def test_the_decision_carries_no_sensitive_value(db, client):
     token, session or request body could ride in on."""
     w = build_world()
     admin = w.accounts["admin"]
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
-    sign_in(client, admin)
-    client.get("/admin/payments")
+    _revoke(admin)
+    shadow_check(admin, True, route="GET /admin/payments")    # directly, since AUTH-008
 
     (row,) = _disagreements()
     payload = row.metadata_json.lower()
@@ -690,32 +726,35 @@ def _break_the_shadow_import(monkeypatch):
 
 
 def test_a_broken_shadow_import_cannot_break_an_allowed_request(db, client, caplog, monkeypatch):
-    """F1. The shadow module cannot even be loaded: the authoritative allow
-    must still be an allow, the view must still run, and the response must
-    not become a 500."""
+    """F1. The shadow module cannot even be loaded: an allowed request must
+    still be allowed and must not become a 500.
+
+    Since AUTH-008 workforce routes do not load the shadow module at all, so
+    they are immune by construction (asserted first). The one gate that still
+    calls the hook is ``require_role`` -- ``customer_required`` -- so the F1
+    guarantee is now proved there: the failure is logged, with the account
+    and traceback, and the request is untouched."""
     w = build_world()
     before = _snapshot()
     _break_the_shadow_import(monkeypatch)
 
     sign_in(client, w.accounts["admin"])
+    assert client.get("/admin/payments").status_code == 200, "workforce routes never load it"
+    assert client.get("/admin/reports").status_code == 200
+
+    _as(client, w.accounts["customer"])
     with caplog.at_level(logging.WARNING, logger="app.utils.authorization"):
-        response = client.get("/admin/payments")
+        response = client.get("/preferences")
 
     assert response.status_code == 200, "the authoritative allow must stand"
     assert response.get_data(as_text=True).strip(), "the protected view must have rendered"
-    # Logged, not swallowed in silence -- and the account is named so an
-    # operator can find it, with the traceback attached.
     warnings = [r for r in caplog.records
                 if r.name == "app.utils.authorization" and r.levelno == logging.WARNING]
     assert warnings, "a shadow failure must be logged"
-    assert f"user_id={w.accounts['admin'].id}" in warnings[0].getMessage()
+    assert f"user_id={w.accounts['customer'].id}" in warnings[0].getMessage()
     assert warnings[0].exc_info is not None
-    # Nothing was written: no disagreement row, no other row.
     assert _disagreements() == []
     assert _snapshot() == before
-
-    # The next request still works -- with the import still broken.
-    assert client.get("/admin/reports").status_code == 200
 
 
 def test_a_broken_shadow_import_cannot_turn_a_denial_into_access(db, client, monkeypatch):
@@ -747,18 +786,19 @@ def test_a_broken_shadow_import_leaves_a_customer_route_alone(db, client, monkey
 
 
 def test_a_head_request_to_a_workforce_route_is_shadow_evaluated(db, client):
-    """F2, through the real stack: an admin whose membership was revoked, by
-    HEAD. Before normalization this request ran the view unshadowed."""
+    """F2. HEAD is answered by the rule's GET entry. Since AUTH-008, through
+    the real stack, a HEAD request is *enforced* like its GET (a revoked
+    admin is refused, not served unshadowed); the evaluator's own HEAD
+    normalisation is then checked directly."""
     w = build_world()
     admin = w.accounts["admin"]
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    _revoke(admin)
 
     sign_in(client, admin)
-    response = client.head("/admin/payments")
+    assert client.head("/admin/payments").status_code == 403, "HEAD is enforced like GET"
+    assert _disagreements() == []
 
-    assert response.status_code == 200, "the authoritative decision must be untouched"
+    shadow_check(admin, True, route="HEAD /admin/payments")
     (row,) = _disagreements()
     # The row names the method actually served, so HEAD traffic stays
     # distinguishable from GET in the log.
@@ -773,13 +813,13 @@ def test_a_head_request_outside_the_workforce_map_is_still_not_shadowed(db, clie
     permission and is not evaluated."""
     w = build_world()
     admin = w.accounts["admin"]
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    _revoke(admin)
 
     sign_in(client, admin)
     assert client.head("/").status_code == 200
-    assert client.head("/account/").status_code == 200
+    # Since AUTH-008 the dashboard resolves the workforce context, so a
+    # revoked admin gets the D-AUTH-04 403 there -- enforcement, not shadow.
+    assert client.head("/account/").status_code == 403
     assert _disagreements() == []
 
 
@@ -790,12 +830,21 @@ def test_a_disagreement_records_the_target_id_from_the_url(db, client):
     break the extraction, and this fails."""
     w = build_world()
     admin, target = w.accounts["admin"], w.target_staff
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    _revoke(admin)
 
     sign_in(client, admin)
-    client.post(f"/admin/accounts/{target.id}/deactivate", data={})
+    # Since AUTH-008 the revoked admin is refused outright...
+    assert client.post(f"/admin/accounts/{target.id}/deactivate", data={}).status_code == 403
+    assert _disagreements() == []
+    # ...so the target-id extraction is checked on the request adapter itself,
+    # with the same URL rule Flask matched.
+    from app.utils.authorization import _shadow_check
+    with client.application.test_request_context(f"/admin/accounts/{target.id}/deactivate", method="POST"):
+        from flask import request as _request
+        _request.url_rule = client.application.url_map.bind("localhost").match(
+            f"/admin/accounts/{target.id}/deactivate", method="POST", return_rule=True)[0]
+        _request.view_args = {"user_id": target.id}
+        _shadow_check(admin, True)
 
     (row,) = _disagreements()
     payload = json.loads(row.metadata_json)
@@ -812,27 +861,33 @@ def test_a_disagreement_on_a_state_changing_route_changes_nothing_about_it(db, c
     there, and the session it inherited was not left damaged."""
     w = build_world()
     admin, target = w.accounts["admin"], w.target_staff
-    _db.session.execute(sa.text("UPDATE organization_memberships SET status = 'revoked', "
-                                "revoked_at = CURRENT_TIMESTAMP WHERE user_id = :u"), {"u": admin.id})
-    _db.session.commit()
+    other_admin = w.accounts["pending_admin"]           # eligible, enrolled, untouched
 
+    # Since AUTH-008: a revoked admin's state change is refused and changes
+    # nothing at all.
+    _revoke(admin)
     sign_in(client, admin)
-    response = client.post(f"/admin/accounts/{target.id}/deactivate", data={})
+    assert client.post(f"/admin/accounts/{target.id}/deactivate", data={}).status_code == 403
+    _db.session.expire_all()
+    assert _db.session.execute(sa.text("SELECT is_active FROM users WHERE id = :i"),
+                               {"i": target.id}).scalar()
 
-    # The authoritative decision, and the route's ordinary behaviour.
+    # A valid admin's request runs the view exactly once, with its own audit
+    # row, and the session it used is not left damaged.
+    _as(client, other_admin)
+    response = client.post(f"/admin/accounts/{target.id}/deactivate", data={})
     assert response.status_code == 302
     assert response.headers["Location"].startswith("/admin/accounts")
     _db.session.expire_all()
     assert not _db.session.execute(sa.text("SELECT is_active FROM users WHERE id = :i"),
                                    {"i": target.id}).scalar()
-    # The view's own audit row committed too, exactly once.
     assert _db.session.execute(
         sa.text("SELECT COUNT(*) FROM audit_logs WHERE event_type = 'account_deactivated'")).scalar() == 1
-    assert len(_disagreements()) == 1
+    assert _disagreements() == []                      # enforcement and policy are one decision
 
     # The session the view inherited was sound, and the next request works.
     assert client.get("/admin/accounts").status_code == 200
-    # ...and re-activating still behaves normally, shadow mode notwithstanding.
+    # ...and re-activating still behaves normally.
     assert client.post(f"/admin/accounts/{target.id}/activate", data={}).status_code == 302
     _db.session.expire_all()
     assert _db.session.execute(sa.text("SELECT is_active FROM users WHERE id = :i"),

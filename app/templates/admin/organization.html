@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{#- ORG-004: this installation's organization and branch, and who belongs
+    to them.
+
+    **Read-only.** There is no form on this page and no POST route behind
+    it. Every change to this data is deliberately elsewhere: the identity
+    is created once at installation and never edited through the
+    application; Owner designation, transfer and recovery are CLI-only
+    (D-AUTH-06); role changes go through the workforce process on the
+    accounts page with its own target rules; and consistency issues are
+    reported here for an operator to repair, never repaired automatically.
+
+    Everything shown is **local**. Branch-to-HQ synchronization is deferred
+    (§C.2), so the HQ fields only say whether this installation has ever
+    been linked -- rendering this page contacts nothing.
+-#}
+{% block title %}Organization &mdash; TAVORA Admin{% endblock %}
+
+{% block content %}
+<div class="qj-page-header">
+  <div>
+    <div class="qj-eyebrow">Organization</div>
+    <h1>{{ identity.organization_name if identity else "Organization" }}</h1>
+    <p class="text-secondary mb-0">
+      This installation's organization and branch identity. Read-only &mdash; the same
+      information as <code>flask installation show</code>.
+    </p>
+  </div>
+</div>
+
+{% if problem %}
+  <div class="alert alert-danger" role="alert">
+    <strong>This installation's identity could not be read.</strong>
+    <div class="small mt-1">{{ problem }}</div>
+    <div class="small mt-1">
+      Nothing has been changed. An identity is created once at installation and is
+      never repaired automatically; an operator should investigate before the
+      restaurant trades on this database.
+    </div>
+  </div>
+{% else %}
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <div class="card h-100">
+        <div class="card-header"><strong>Organization</strong></div>
+        <ul class="list-group list-group-flush">
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Name</span><span>{{ identity.organization_name }}</span></li>
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Public ID</span><code>{{ identity.organization_public_id }}</code></li>
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">HQ ID</span>
+            <span>{% if identity.organization_hq_id %}<code>{{ identity.organization_hq_id }}</code>
+                  {% else %}<span class="text-secondary">not linked</span>{% endif %}</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="col-lg-6">
+      <div class="card h-100">
+        <div class="card-header"><strong>Branch</strong></div>
+        <ul class="list-group list-group-flush">
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Name</span><span>{{ identity.branch_name }}</span></li>
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Public ID</span><code>{{ identity.branch_public_id }}</code></li>
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">HQ ID</span>
+            <span>{% if identity.branch_hq_id %}<code>{{ identity.branch_hq_id }}</code>
+                  {% else %}<span class="text-secondary">not linked</span>{% endif %}</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="col-12">
+      <div class="card">
+        <div class="card-header"><strong>Installation</strong></div>
+        <ul class="list-group list-group-flush">
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Installation ID</span>
+            <code>{{ identity.installation_public_id }}</code></li>
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Created</span>
+            <span>{{ identity.installation_created_at.strftime("%d %b %Y, %H:%M") }}</span></li>
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Linked to a head office</span>
+            <span>{{ "Yes" if identity.hq_linked else "No" }}</span></li>
+          {#- PRODUCTION_READINESS R1: the running version, where an
+              administrator can read it without shell access. Not on any
+              public page -- a version number tells an attacker which
+              advisories apply. -#}
+          <li class="list-group-item d-flex justify-content-between">
+            <span class="text-secondary">Software version</span>
+            <code>{{ app_version }}</code></li>
+        </ul>
+        <div class="card-footer text-secondary small">
+          TAVORA runs entirely on this branch's own database. Synchronizing with a
+          head office is not part of this version, so these identifiers are recorded for
+          later use and nothing is sent anywhere.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# --- consistency: reported, never repaired ------------------------------------ #}
+  {% if issues %}
+    <h2 class="h5 mt-4">Needs an operator's attention</h2>
+    <div class="alert alert-warning" role="status">
+      <p class="mb-2">
+        {{ issues | length }} inconsistenc{{ "y" if issues | length == 1 else "ies" }} found
+        between accounts, memberships and branch assignments. Nothing has been changed:
+        repairing an identity relationship automatically would be a change no audit
+        could later explain.
+      </p>
+      <ul class="mb-0">
+        {% for issue in issues %}
+          <li><code>{{ issue.kind }}</code> &mdash; {{ issue.message }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  {# --- membership ---------------------------------------------------------------- #}
+  <h2 class="h5 mt-4">Members</h2>
+  <p class="text-secondary small">
+    Everyone who belongs to this organization, and the branch each is assigned to.
+    Roles are changed from the <a href="{{ url_for('admin_accounts.account_list') }}">accounts
+    page</a>; ownership is changed only from the command line.
+  </p>
+
+  {% if members %}
+    <div class="card">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Account</th>
+              <th scope="col">Global role</th>
+              <th scope="col">Organization role</th>
+              <th scope="col">Membership</th>
+              <th scope="col">Branch assignments</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for member in members %}
+              <tr>
+                <th scope="row" class="fw-semibold">{{ member.username }}
+                  {% if not member.account_active %}
+                    <span class="badge text-bg-light border">deactivated</span>
+                  {% elif member.role.value == "staff" and not member.staff_approved %}
+                    <span class="badge text-bg-warning">awaiting approval</span>
+                  {% endif %}
+                </th>
+                <td>{{ member.role.value | capitalize }}</td>
+                <td>{% if member.organization_role %}{{ member.organization_role.value | capitalize }}
+                    {% else %}<span class="text-secondary">&mdash;</span>{% endif %}</td>
+                <td>{{ member.status.value | capitalize }}</td>
+                <td>
+                  {% if member.assignments %}
+                    {% for assignment in member.assignments %}
+                      <div class="small">
+                        {{ assignment.branch_name }}
+                        &middot; {{ assignment.branch_role.value | capitalize if assignment.branch_role else "no role" }}
+                        &middot; {{ assignment.status.value }}
+                      </div>
+                    {% endfor %}
+                  {% else %}
+                    <span class="text-warning small">none</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% else %}
+    <div class="qj-empty border rounded-3 bg-white"><p class="mb-0">No members recorded.</p></div>
+  {% endif %}
+{% endif %}
+{% endblock %}

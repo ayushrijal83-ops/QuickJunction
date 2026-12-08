@@ -54,7 +54,9 @@ def test_cancelled_and_unfinished_orders_are_not_sales(buyer):
     Collected counts real payments only (M11): the 1,500 order is unpaid."""
     today = db_today()
     paid = order(buyer, "1000.00", when=at(today))
-    record_ledger_payment(paid, paid.total, "cash", buyer)
+    # The till records the payment (since AUTH-009 the service refuses a customer actor).
+    cashier = make_user(username="till", email="till@example.com", password=PASSWORD, role=Role.STAFF)
+    record_ledger_payment(paid, paid.total, "cash", cashier)
     order(buyer, "1500.00", when=at(today))
     order(buyer, "2000.00", status=OrderStatus.CANCELLED, when=at(today))
     order(buyer, "700.00", status=OrderStatus.PREPARING, when=at(today))

@@ -37,13 +37,33 @@ from sqlalchemy.orm import selectinload
 from flask import current_app
 
 from app.extensions import db
+from app.models.reservation_settings import (
+    DEFAULT_FIRST_SLOT_HOUR,
+    DEFAULT_LAST_SLOT_HOUR,
+    DEFAULT_MAX_DAYS_AHEAD,
+    DEFAULT_SLOT_LENGTH_HOURS,
+    MAX_DAYS_AHEAD_LIMIT,
+    MAX_HOUR,
+    MAX_SLOT_LENGTH_HOURS,
+    MIN_DAYS_AHEAD,
+    MIN_HOUR,
+    MIN_SLOT_LENGTH_HOURS,
+    ReservationSettings,
+)
 from app.models.reservation import Reservation, ReservationStatus
 from app.models.restaurant_table import RestaurantTable, TableStatus
 from app.models.user import User
 from app.services.audit import commit_with
 from app.services.errors import ValidationError
 from app.utils.clock import db_now
+from app.services.access import authorize, authorize_actor
+from app.utils.permissions import Permission
 
+# The behaviour before UX-006 made these configurable. They remain as the
+# defaults (see app/models/reservation_settings.py), so an installation
+# that never changes anything behaves exactly as it did. Read the *current*
+# rules through ``slot_starts()`` and ``max_days_ahead()`` below, never
+# these names directly.
 SLOT_STARTS = tuple(time(hour) for hour in (11, 13, 15, 17, 19, 21))
 MAX_DAYS_AHEAD = 60
 
@@ -75,7 +95,8 @@ def parse_slot(raw_date, raw_time, raw_guests) -> tuple[date, time, int]:
         slot = raw_time if isinstance(raw_time, time) else time.fromisoformat(str(raw_time or ""))
     except ValueError:
         _fail("reservation_time", "Choose a valid time.")
-    if slot not in SLOT_STARTS:
+    # UX-006: the configured sittings, which default to SLOT_STARTS.
+    if slot not in slot_starts():
         _fail("reservation_time", "Choose one of the listed booking times.")
     try:
         guests = int(raw_guests)
@@ -87,8 +108,9 @@ def parse_slot(raw_date, raw_time, raw_guests) -> tuple[date, time, int]:
     now = db_now()
     if datetime.combine(day, slot) <= now:
         _fail("reservation_date", "That time has already passed.")
-    if day > now.date() + timedelta(days=MAX_DAYS_AHEAD):
-        _fail("reservation_date", f"Bookings open at most {MAX_DAYS_AHEAD} days ahead.")
+    horizon = max_days_ahead()
+    if day > now.date() + timedelta(days=horizon):
+        _fail("reservation_date", f"Bookings open at most {horizon} days ahead.")
     return day, slot, guests
 
 
@@ -224,7 +246,9 @@ def cancel_reservation_as_customer(reservation: Reservation, owner: User, *, aud
     return previous
 
 
-def update_reservation_status(reservation: Reservation, raw_status, *, audit=None) -> ReservationStatus:
+def update_reservation_status(reservation: Reservation, raw_status, *, actor: User | None = None, audit=None) -> ReservationStatus:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.RESERVATIONS_MANAGE)
     try:
         new_status = ReservationStatus(raw_status)
     except ValueError:
@@ -260,3 +284,136 @@ def list_reservations_for_staff(since: date) -> list[Reservation]:
         .order_by(Reservation.reservation_date, Reservation.reservation_time, Reservation.id)
         .all()
     )
+
+# --- UX-006: configurable slots and booking horizon -------------------------------------
+#
+# These three functions replace the module constants ``SLOT_STARTS`` and
+# ``MAX_DAYS_AHEAD`` as the *source* of the booking rules. The constants
+# remain, as the defaults an installation that never configures anything
+# keeps -- so behaviour before and after UX-006 is identical until an
+# administrator changes something.
+#
+# Two guarantees the rest of this module depends on, and which configuring
+# must not weaken:
+#
+# 1. **Double booking.** The unique constraint
+#    ``(table_id, reservation_date, reservation_time, holds_slot)`` holds
+#    because bookings land on exact slot starts that do not overlap. The
+#    settings model derives its slots from a first sitting, a last sitting
+#    and a length, so non-overlap is true by construction rather than
+#    something an administrator could configure away.
+# 2. **Existing bookings.** Settings are consulted when a *new* booking is
+#    validated, and nowhere else. A booking already in the table keeps its
+#    time, still appears in every list, and can still be seated or
+#    cancelled, even if its time is no longer one the restaurant offers.
+
+_RESERVATION_SETTINGS_ID = 1
+
+
+def reservation_settings() -> ReservationSettings:
+    """The stored configuration, or an unsaved row carrying the defaults.
+
+    Nothing is written here: a read must never create a row, or the first
+    person to look at the booking page becomes its author.
+    """
+    row = db.session.get(ReservationSettings, _RESERVATION_SETTINGS_ID)
+    if row is not None:
+        return row
+    return ReservationSettings(
+        id=_RESERVATION_SETTINGS_ID,
+        first_slot_hour=DEFAULT_FIRST_SLOT_HOUR,
+        last_slot_hour=DEFAULT_LAST_SLOT_HOUR,
+        slot_length_hours=DEFAULT_SLOT_LENGTH_HOURS,
+        max_days_ahead=DEFAULT_MAX_DAYS_AHEAD,
+    )
+
+
+def slot_starts() -> tuple[time, ...]:
+    """The sitting times currently offered."""
+    return reservation_settings().slot_starts
+
+
+def max_days_ahead() -> int:
+    """How far ahead bookings are open."""
+    return reservation_settings().max_days_ahead
+
+
+def _int_setting(raw, field: str, label: str) -> int:
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        _fail(field, f"{label} must be a whole number.")
+
+
+def update_reservation_settings(raw_first, raw_last, raw_length, raw_days,
+                                actor: User, *, audit=None) -> dict:
+    """UX-006. Requires ``settings.pricing.manage`` -- the capability that
+    already covers "the operating settings of this branch" (Owner and
+    Admin; a Manager is denied it so that it cannot raise the cap limiting
+    its own discounts).
+
+    Authorized here as well as at the route (AUTH-009), returns
+    ``{"from": ..., "to": ...}``, and ``audit(change)`` writes the audit row
+    in the same transaction.
+
+    Existing bookings are untouched: this writes one settings row and
+    nothing else.
+    """
+    authorize(actor, Permission.SETTINGS_PRICING_MANAGE)
+
+    first = _int_setting(raw_first, "first_slot_hour", "The first sitting")
+    last = _int_setting(raw_last, "last_slot_hour", "The last sitting")
+    length = _int_setting(raw_length, "slot_length_hours", "The slot length")
+    days = _int_setting(raw_days, "max_days_ahead", "The booking horizon")
+
+    if not MIN_HOUR <= first <= MAX_HOUR:
+        _fail("first_slot_hour", f"The first sitting must be between {MIN_HOUR}:00 and {MAX_HOUR}:00.")
+    if not MIN_HOUR <= last <= MAX_HOUR:
+        _fail("last_slot_hour", f"The last sitting must be between {MIN_HOUR}:00 and {MAX_HOUR}:00.")
+    if last < first:
+        _fail("last_slot_hour", "The last sitting cannot be earlier than the first.")
+    if not MIN_SLOT_LENGTH_HOURS <= length <= MAX_SLOT_LENGTH_HOURS:
+        _fail("slot_length_hours",
+              f"A slot must be between {MIN_SLOT_LENGTH_HOURS} and {MAX_SLOT_LENGTH_HOURS} hours.")
+    if not MIN_DAYS_AHEAD <= days <= MAX_DAYS_AHEAD_LIMIT:
+        _fail("max_days_ahead",
+              f"Bookings must open between {MIN_DAYS_AHEAD} and {MAX_DAYS_AHEAD_LIMIT} days ahead.")
+
+    before = reservation_settings()
+    change = {
+        "from": [before.first_slot_hour, before.last_slot_hour,
+                 before.slot_length_hours, before.max_days_ahead],
+        "to": [first, last, length, days],
+    }
+
+    row = db.session.get(ReservationSettings, _RESERVATION_SETTINGS_ID)
+    if row is None:
+        row = ReservationSettings(id=_RESERVATION_SETTINGS_ID)
+    row.first_slot_hour, row.last_slot_hour = first, last
+    row.slot_length_hours, row.max_days_ahead = length, days
+    row.updated_by_id = actor.id
+    db.session.add(row)
+    change["slots"] = [slot.strftime("%H:%M") for slot in row.slot_starts]
+    commit_with(audit, change)
+    return change
+
+def upcoming_outside_the_slots() -> list[Reservation]:
+    """Future confirmed bookings whose time the restaurant no longer offers.
+
+    Shown on the settings page so that narrowing the hours has a visible
+    consequence rather than a silent one. These bookings remain entirely
+    valid -- they keep their time, appear in every list, and can be seated
+    or cancelled as usual -- but somebody should probably telephone the
+    guest, and an administrator cannot act on what they are not told.
+    """
+    offered = set(slot_starts())
+    today = db_now().date()
+    return [
+        booking for booking in db.session.execute(
+            sa.select(Reservation).where(
+                Reservation.reservation_date >= today,
+                Reservation.status == ReservationStatus.CONFIRMED,
+            ).order_by(Reservation.reservation_date, Reservation.reservation_time)
+        ).scalars().all()
+        if booking.reservation_time not in offered
+    ]

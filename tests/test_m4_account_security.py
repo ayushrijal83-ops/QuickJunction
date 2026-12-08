@@ -16,6 +16,7 @@ from datetime import timedelta
 import pytest
 from flask import g
 
+from app.utils.permissions import PermissionDenied
 from app.extensions import db as _db
 from app.models.account_token import AccountToken, TokenPurpose
 from app.models.audit_log import AuditEvent, AuditLog
@@ -316,9 +317,9 @@ def test_bad_password_does_not_burn_the_code(app, admin_client):
 def test_new_invitation_supersedes_and_service_refuses_non_admin(admin_client):
     client, boss = admin_client
     cook = user("cook", Role.STAFF)
-    with pytest.raises(AccountError):
+    with pytest.raises(PermissionDenied):  # DC1 (AUTH-009): an authorization refusal now
         invite_staff(cook, "another", "another@example.com")
-    with pytest.raises(AccountError):
+    with pytest.raises(PermissionDenied):
         issue_password_reset(cook, boss)
 
 
@@ -484,12 +485,16 @@ def test_admin_cannot_deactivate_self(admin_client):
 def test_last_active_admin_cannot_be_deactivated(db):
     """The sequential form of the mutual-deactivation race: A deactivates B,
     then B -- acting on a stale page -- tries to deactivate A. A is now the
-    last active admin, so the service refuses, whatever the actor's state."""
+    last active admin, so the service refuses, whatever the actor's state.
+
+    Since DC1 (AUTH-009) the refusal comes one step earlier: B is inactive,
+    so B holds no permission at all and is denied before the last-admin rule
+    is consulted. The rule itself is proved with an actor who *can* act -- an
+    Owner -- in tests/test_authz_baseline_services.py."""
     a, b = user("admin_a", Role.ADMIN), user("admin_b", Role.ADMIN)
     assert set_active(a, b, False) is True
-    with pytest.raises(AccountError) as exc:
+    with pytest.raises(PermissionDenied):
         set_active(fresh(b.id), fresh(a.id), False)
-    assert "other active administrator" in exc.value.errors["account"][0]
     assert fresh(a.id).is_active and not fresh(b.id).is_active
 
 

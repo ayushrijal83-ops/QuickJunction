@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Accounts &mdash; Quick Junction Admin{% endblock %}
+{% block title %}Accounts &mdash; TAVORA Admin{% endblock %}
 
 {% block ops_context %}Manage &middot; accounts{% endblock %}
 {% block content %}
@@ -15,9 +15,29 @@
 <nav class="mb-3" aria-label="Filter by role">
   <a class="btn btn-sm {{ 'btn-primary' if role is none else 'btn-outline-secondary' }}" href="{{ url_for('admin_accounts.account_list') }}">All</a>
   {% for r in roles %}
-    <a class="btn btn-sm {{ 'btn-primary' if role == r else 'btn-outline-secondary' }}" href="{{ url_for('admin_accounts.account_list', role=r.value) }}">{{ r.value | capitalize }}</a>
+    <a class="btn btn-sm {{ 'btn-primary' if role == r else 'btn-outline-secondary' }}" href="{{ url_for('admin_accounts.account_list', role=r.value, q=query_text or none) }}">{{ r.value | capitalize }}</a>
   {% endfor %}
 </nav>
+
+{#- ADMIN-005: search by name or email, so an admin can find one customer
+    without reading the whole list. The role filter above is carried along
+    in the hidden field, so the two narrow together. -#}
+<form method="get" class="d-flex gap-2 align-items-end mb-3" role="search">
+  {% if role %}<input type="hidden" name="role" value="{{ role.value }}">{% endif %}
+  <div>
+    <label class="form-label small mb-1" for="q">Find an account</label>
+    <input class="form-control form-control-sm" id="q" name="q" type="search"
+           value="{{ query_text }}" maxlength="60" placeholder="Name or email">
+  </div>
+  <button class="btn btn-sm btn-outline-secondary" type="submit">Search</button>
+  {% if query_text %}
+    <a class="btn btn-sm btn-link" href="{{ url_for('admin_accounts.account_list', role=role.value if role else none) }}">Clear</a>
+  {% endif %}
+</form>
+
+{% if query_text %}
+  <p class="text-secondary small">{{ accounts | length }} account{{ "s" if accounts | length != 1 }} matching &ldquo;{{ query_text }}&rdquo;.</p>
+{% endif %}
 
 <div class="card">
   <div class="table-responsive qj-scroll">
@@ -34,9 +54,32 @@
       <tbody>
         {% for account in accounts %}
           <tr>
-            <th scope="row" class="fw-semibold">{{ account.username }}{% if account.id == me.id %} <span class="small text-secondary">(you)</span>{% endif %}</th>
+            <th scope="row" class="fw-semibold">
+              {#- ADMIN-005: through to everything known about them. -#}
+              <a href="{{ url_for('admin_accounts.account_detail', user_id=account.id) }}">{{ account.username }}</a>
+              {% if account.id == me.id %} <span class="small text-secondary">(you)</span>{% endif %}</th>
             <td class="text-break">{{ account.email }}</td>
-            <td>{{ account.role.value | capitalize }}</td>
+            <td>
+              {# AUTH-016/017, ADMIN-006: the role is changed here for Staff,
+                 Branch Manager and Organization Admin. The Owner is never in
+                 the list (CLI only, AUTH-014), the service authorizes the
+                 change and its target, and no choice here is trusted. #}
+              {% set targets = allowed_targets(account.role) %}
+              {% if account.id != me.id and targets %}
+                <form method="post" action="{{ url_for('admin_accounts.set_role', user_id=account.id) }}"
+                      class="d-flex gap-1 align-items-center">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label class="visually-hidden" for="role-{{ account.id }}">Role for {{ account.username }}</label>
+                  <select class="form-select form-select-sm w-auto" id="role-{{ account.id }}" name="role">
+                    <option value="{{ account.role.value }}" selected>{{ account.role.value | capitalize }}</option>
+                    {% for target in targets %}<option value="{{ target.value }}">{{ target.value | capitalize }}</option>{% endfor %}
+                  </select>
+                  <button class="btn btn-sm btn-outline-secondary" type="submit">Change</button>
+                </form>
+              {% else %}
+                {{ account.role.value | capitalize }}
+              {% endif %}
+            </td>
             <td>
               {% if account.id in invited %}<span class="badge text-bg-info">Invited</span>
               {% elif not account.is_active %}<span class="badge text-bg-secondary">Deactivated</span>

@@ -1,6 +1,6 @@
 @echo off
 rem ==========================================================================
-rem  Quick Junction - database setup (NON-DESTRUCTIVE, safe to run again)
+rem  TAVORA - database setup (NON-DESTRUCTIVE, safe to run again)
 rem
 rem  Creates the MySQL database "quick_junction" and the application account
 rem  "qj_user" if they do not exist, writes DATABASE_URL to .env, runs every
@@ -10,7 +10,7 @@ rem  Needs: MySQL Server installed and running, and the .venv created by
 rem  setup_quick_junction.bat. Guide: docs\DATABASE_SETUP_GUIDE.md
 rem ==========================================================================
 setlocal EnableExtensions
-title Quick Junction - database setup
+title TAVORA - database setup
 
 if not "%OS%"=="Windows_NT" (
     echo This script must be run on Windows.
@@ -18,13 +18,13 @@ if not "%OS%"=="Windows_NT" (
 )
 
 pushd "%~dp0.." || (
-    echo Could not open the Quick Junction folder.
+    echo Could not open the TAVORA folder.
     exit /b 1
 )
 
 echo.
 echo ==========================================================
-echo   Quick Junction - database setup  (nothing is deleted)
+echo   TAVORA - database setup  (nothing is deleted)
 echo ==========================================================
 
 echo.
@@ -46,7 +46,7 @@ if errorlevel 1 goto :fail
 echo.
 echo ==========================================================
 echo   Database setup complete.
-echo   Start Quick Junction with:   .venv\Scripts\python run.py
+echo   Start TAVORA with:   .venv\Scripts\python run.py
 echo   Then open:                   http://127.0.0.1:5000
 echo ==========================================================
 set "RC=0"

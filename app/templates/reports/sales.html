@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/_dashboard.html" import kpi, empty %}
-{% block title %}Sales &mdash; Quick Junction Admin{% endblock %}
+{% block title %}Sales &mdash; TAVORA Admin{% endblock %}
 {% block ops_context %}Business &middot; sales reports{% endblock %}
 
 {# Every figure below comes from app/services/sales.build_report / totals_for.
@@ -18,7 +18,8 @@
     <p class="text-secondary mb-0">
       Statement: <strong>{{ report.label }}</strong>
       ({{ report.start.strftime("%d %b %Y") }} &ndash; {{ report.end.strftime("%d %b %Y") }}).
-      Revenue only &mdash; not profit.
+      Revenue only &mdash; not profit. For preparation times, turnover and
+      bookings, see <a href="{{ url_for('reports.operations', **args.to_dict()) }}">operations</a>.
     </p>
   </div>
   <nav class="qj-segmented" aria-label="Report range">
@@ -90,12 +91,24 @@
 <div class="row g-3 mb-3">
   {{ kpi("Collected", t.collected | money, "payments on completed orders, net of refunds", none, "accent", "wallet2") }}
   {{ kpi("Tax", t.tax | money, "collected for the tax authority; not in net sales", none, "", "bank") }}
+  {# FIN-009: corrections and adjustments (FIN-004) as their own figure --
+     neither money received nor money returned. #}
+  {% if report.corrections_count %}
+    {{ kpi("Corrections", report.corrections | money, report.corrections_count ~ " completed order(s) corrected",
+           none, "", "pencil-square") }}
+  {% endif %}
   {{ kpi("Paid in advance", report.prepaid | money, "orders not completed yet", none, "", "clock-history") }}
   {{ kpi("Average order value", t.average | money, "per completed order", none, "", "calculator") }}
 </div>
 <div class="row g-3 mb-4">
   {{ kpi("Total orders", report.placed, "placed in range", none, "", "bag") }}
-  {{ kpi("Paid orders", t.paid, report.unpaid_completed ~ " completed but unpaid", none, "warn" if report.unpaid_completed else "", "check2-circle") }}
+  {# FIN-005: the outstanding balance on completed orders, as an amount and
+     not only a count -- a completed order may be partly paid, and the
+     obligation must be visible in the report, not just on the order. #}
+  {{ kpi("Paid orders", t.paid,
+         report.outstanding_completed | money ~ " due on " ~ report.unpaid_completed ~ " completed order(s)"
+         if report.unpaid_completed else "all completed orders settled",
+         none, "warn" if report.unpaid_completed else "", "check2-circle") }}
   {{ kpi("Cancelled orders", report.cancelled, "never counted as sales", none, "", "x-circle") }}
   {{ kpi("Pending orders", report.active, "not yet completed", none, "", "hourglass-split") }}
 </div>

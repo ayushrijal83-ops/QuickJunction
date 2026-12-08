@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{#- INV-006: inventory and ingredient-usage reporting.
+
+    **Quantities only, no money.** Valuing stock needs a costing method
+    (D-INV-01, undecided) and per-purchase prices the application does not
+    record (known issue #36). Every figure below is a sum of
+    `stock_movements` rows, so any line can be reconciled by hand from the
+    ingredient's own movement history.
+
+    Same range controls as the other two reports, and cross-linked, so a
+    period carries across all three.
+-#}
+{% block title %}Inventory report &mdash; TAVORA Admin{% endblock %}
+
+{% set preset_labels = {"today": "Today", "week": "This week", "month": "This month", "last_month": "Last month"} %}
+{% set custom_open = selected == "custom" or args.get("month") %}
+
+{% block content %}
+<div class="qj-page-header">
+  <div>
+    <div class="qj-eyebrow">Reports</div>
+    <h1>Inventory &mdash; {{ report.label }}</h1>
+    <p class="text-secondary mb-0">
+      ({{ report.start.strftime("%d %b %Y") }} &ndash; {{ report.end.strftime("%d %b %Y") }}).
+      Quantities only &mdash; stock is not valued.
+      See also <a href="{{ url_for('reports.sales', **args.to_dict()) }}">sales</a>
+      and <a href="{{ url_for('reports.operations', **args.to_dict()) }}">operations</a>.
+    </p>
+  </div>
+  <nav class="qj-segmented" aria-label="Report range">
+    {% for p in presets if p != "custom" %}
+      <a href="{{ url_for('reports.inventory', range=p) }}"{% if p == selected %} aria-current="page"{% endif %}>{{ preset_labels.get(p, p.replace("_", " ") | capitalize) }}</a>
+    {% endfor %}
+  </nav>
+</div>
+
+<details class="qj-panel qj-disclosure mb-4"{% if custom_open %} open{% endif %}>
+  <summary><i class="bi bi-calendar-range me-2" aria-hidden="true"></i>Custom range or month</summary>
+  <div class="d-flex flex-wrap gap-4 align-items-end pt-3">
+    <form method="get" class="d-flex flex-wrap gap-2 align-items-end">
+      <input type="hidden" name="range" value="custom">
+      <div>
+        <label class="form-label small mb-1" for="start">From</label>
+        <input class="form-control form-control-sm" type="date" name="start" id="start" value="{{ args.get('start', '') }}">
+      </div>
+      <div>
+        <label class="form-label small mb-1" for="end">To</label>
+        <input class="form-control form-control-sm" type="date" name="end" id="end" value="{{ args.get('end', '') }}">
+      </div>
+      <button class="btn btn-sm {{ 'btn-primary' if selected == 'custom' else 'btn-outline-secondary' }}" type="submit">Apply range</button>
+    </form>
+    <div class="vr d-none d-md-block"></div>
+    <form method="get" class="d-flex gap-2 align-items-end">
+      <div>
+        <label class="form-label small mb-1" for="month">Month</label>
+        <input class="form-control form-control-sm" type="month" name="month" id="month" value="{{ args.get('month', '') }}">
+      </div>
+      <button class="btn btn-sm btn-outline-secondary" type="submit">Show month</button>
+    </form>
+  </div>
+</details>
+
+{# --- Needs ordering now -------------------------------------------------------- #}
+{% if report.below_minimum %}
+  <div class="alert alert-warning" role="status">
+    <strong>{{ report.below_minimum | length }} ingredient{{ "s" if report.below_minimum | length != 1 }}
+    at or below the minimum:</strong>
+    {% for ingredient in report.below_minimum %}
+      <a href="{{ url_for('inventory.detail', ingredient_id=ingredient.id) }}">{{ ingredient.name }}</a>
+      ({{ ingredient.current_quantity | round(3) }} {{ ingredient.unit.value }}){{ "," if not loop.last }}
+    {% endfor %}
+  </div>
+{% endif %}
+
+{# --- Usage --------------------------------------------------------------------- #}
+<h2 class="h5">Ingredient usage</h2>
+<p class="text-secondary small">
+  Busiest first. <strong>Consumed</strong> is what completed orders used,
+  <strong>wasted</strong> what was written off, <strong>bought</strong> purchases and
+  restocks, <strong>corrected</strong> the signed adjustments. <strong>Waste share</strong>
+  is wastage as a proportion of everything that left the shelf &mdash; the figure worth
+  acting on, since an amount alone says nothing without the throughput behind it.
+</p>
+
+{% if report.rows %}
+  <div class="card">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col">Ingredient</th>
+            <th scope="col" class="text-end">Consumed</th>
+            <th scope="col" class="text-end">Wasted</th>
+            <th scope="col" class="text-end">Waste share</th>
+            <th scope="col" class="text-end">Bought</th>
+            <th scope="col" class="text-end">Corrected</th>
+            <th scope="col" class="text-end">In stock</th>
+            <th scope="col" class="text-end">Movements</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.rows %}
+            <tr{% if row.ingredient.is_low %} class="table-warning"{% endif %}>
+              <th scope="row" class="fw-semibold">
+                <a href="{{ url_for('inventory.detail', ingredient_id=row.ingredient.id) }}">{{ row.ingredient.name }}</a>
+                <span class="text-secondary small">{{ row.ingredient.unit.value }}</span>
+                {% if not row.ingredient.is_active %}<span class="badge text-bg-light border">not tracked</span>{% endif %}
+              </th>
+              <td class="text-end">{{ row.consumed | round(3) }}</td>
+              <td class="text-end {{ 'text-danger' if row.wasted > 0 }}">{{ row.wasted | round(3) }}</td>
+              <td class="text-end">{% if row.consumed + row.wasted > 0 %}{{ row.wastage_share }}%{% else %}&mdash;{% endif %}</td>
+              <td class="text-end">{{ row.purchased | round(3) }}</td>
+              <td class="text-end">{% if row.adjusted %}{{ "%+.3f" | format(row.adjusted) }}{% else %}&mdash;{% endif %}</td>
+              <td class="text-end">{{ row.ingredient.current_quantity | round(3) }}</td>
+              <td class="text-end text-secondary">{{ row.movements }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% else %}
+  <div class="qj-empty border rounded-3 bg-white"><p class="mb-0">No ingredients are tracked yet.</p></div>
+{% endif %}
+{% endblock %}

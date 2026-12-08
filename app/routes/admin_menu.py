@@ -33,7 +33,8 @@ from app.services.menu import (
     update_category,
     update_menu_item,
 )
-from app.utils.authorization import get_current_user, require_role
+from app.utils.authorization import get_current_user
+from app.utils.permissions import Permission, permission_required
 from app.utils.request_meta import client_ip, user_agent
 
 admin_menu_bp = Blueprint("admin_menu", __name__, url_prefix="/admin")
@@ -90,13 +91,13 @@ def _category_choices() -> list[tuple[int, str]]:
 
 
 @admin_menu_bp.get("/categories")
-@require_role(Role.ADMIN)
+@permission_required(Permission.MENU_MANAGE)
 def category_list():
     return render_template("admin/category_list.html", categories=list_admin_categories())
 
 
 @admin_menu_bp.route("/categories/create", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.MENU_MANAGE)
 def category_create():
     form = CategoryForm()
     if form.validate_on_submit():
@@ -104,7 +105,7 @@ def category_create():
             category = create_category(
                 CategoryInput(name=form.name.data, description=form.description.data, is_active=form.is_active.data,
                               sort_order=form.sort_order.data, translations=_translations(form)),
-                audit=lambda c: _audit(AuditEvent.CATEGORY_CREATED, category_id=c.id, name=c.name),
+                actor=get_current_user(), audit=lambda c: _audit(AuditEvent.CATEGORY_CREATED, category_id=c.id, name=c.name),
             )
         except CategoryError as exc:
             _apply_form_errors(form, exc.errors)
@@ -116,7 +117,7 @@ def category_create():
 
 
 @admin_menu_bp.route("/categories/<int:category_id>/edit", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.MENU_MANAGE)
 def category_edit(category_id: int):
     category = db.session.get(Category, category_id)
     if category is None:
@@ -132,7 +133,7 @@ def category_edit(category_id: int):
                 category,
                 CategoryInput(name=form.name.data, description=form.description.data, is_active=form.is_active.data,
                               sort_order=form.sort_order.data, translations=_translations(form)),
-                audit=lambda c: _audit(
+                actor=get_current_user(), audit=lambda c: _audit(
                     AuditEvent.CATEGORY_DEACTIVATED if was_active and not c.is_active else AuditEvent.CATEGORY_UPDATED,
                     category_id=c.id, name=c.name),
             )
@@ -149,13 +150,13 @@ def category_edit(category_id: int):
 
 
 @admin_menu_bp.get("/menu")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.MENU_VIEW)
 def menu_list():
     return render_template("admin/menu_list.html", items=list_admin_menu_items())
 
 
 @admin_menu_bp.route("/menu/create", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.MENU_MANAGE)
 def menu_create():
     form = MenuItemForm()
     form.category_id.choices = _category_choices()
@@ -175,14 +176,14 @@ def menu_create():
                     sort_order=form.sort_order.data,
                     translations=_translations(form),
                 ),
-                audit=lambda i: _audit(AuditEvent.MENU_ITEM_CREATED, menu_item_id=i.id, name=i.name),
+                actor=get_current_user(), audit=lambda i: _audit(AuditEvent.MENU_ITEM_CREATED, menu_item_id=i.id, name=i.name),
             )
         except MenuItemError as exc:
             _apply_form_errors(form, exc.errors)
         else:
             ingredient_names = parse_ingredient_names(form.ingredients.data)
             if ingredient_names:
-                sync_menu_item_ingredients(item, ingredient_names, audit=_ingredients_audit)
+                sync_menu_item_ingredients(item, ingredient_names, actor=get_current_user(), audit=_ingredients_audit)
             flash(f'Menu item "{item.name}" created.', "success")
             return redirect(url_for("admin_menu.menu_list"))
 
@@ -190,7 +191,7 @@ def menu_create():
 
 
 @admin_menu_bp.route("/menu/<int:item_id>/edit", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.MENU_MANAGE)
 def menu_edit(item_id: int):
     item = db.session.get(MenuItem, item_id)
     if item is None:
@@ -220,12 +221,12 @@ def menu_edit(item_id: int):
                     translations=_translations(form),
                 ),
                 # Availability is not edited here (M5): /staff/menu owns it.
-                audit=lambda i: _audit(AuditEvent.MENU_ITEM_UPDATED, menu_item_id=i.id, name=i.name),
+                actor=get_current_user(), audit=lambda i: _audit(AuditEvent.MENU_ITEM_UPDATED, menu_item_id=i.id, name=i.name),
             )
         except MenuItemError as exc:
             _apply_form_errors(form, exc.errors)
         else:
-            sync_menu_item_ingredients(item, parse_ingredient_names(form.ingredients.data), audit=_ingredients_audit)
+            sync_menu_item_ingredients(item, parse_ingredient_names(form.ingredients.data), actor=get_current_user(), audit=_ingredients_audit)
 
             flash(f'Menu item "{item.name}" updated.', "success")
             return redirect(url_for("admin_menu.menu_list"))

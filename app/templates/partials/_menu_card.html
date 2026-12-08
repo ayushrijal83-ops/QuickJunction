@@ -33,7 +33,7 @@
       {% if item.is_available %}
         {% if add_form is defined %}
           <form method="post" action="{{ url_for('cart.add') }}" class="qj-food__add">
-            {{ add_form.csrf_token }}
+            {{ add_form.csrf_token(id=False) if add_form.csrf_token }}
             <input type="hidden" name="menu_item_id" value="{{ item.id }}">
             <label class="visually-hidden" for="qty-{{ item.id }}">Quantity for {{ text.name }}</label>
             <input class="form-control" type="number" id="qty-{{ item.id }}" name="quantity" value="1" min="1" max="20">

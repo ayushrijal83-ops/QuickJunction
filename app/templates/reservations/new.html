@@ -57,7 +57,7 @@
     {# One form: the chosen table is a radio card. Same fields the per-table
        buttons used to post; the server re-checks availability on submit. #}
     <form method="post" action="{{ url_for('reservations.create') }}">
-      {{ form.csrf_token }}
+      {{ form.csrf_token(id=False) if form.csrf_token }}
       <input type="hidden" name="reservation_date" value="{{ day.isoformat() }}">
       <input type="hidden" name="reservation_time" value="{{ time.strftime('%H:%M') }}">
       <input type="hidden" name="guest_count" value="{{ guests }}">

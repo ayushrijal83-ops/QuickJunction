@@ -98,8 +98,8 @@ def _user(username: str, role: Role, *, active: bool = True, approved: bool | No
 
 
 def build_world() -> World:
-    organization = Organization(name="Quick Junction")
-    branch = Branch(organization=organization, name="Quick Junction")
+    organization = Organization(name="TAVORA")
+    branch = Branch(organization=organization, name="TAVORA")
     db.session.add_all([organization, branch, Installation(id=1, branch=branch)])
     db.session.flush()
 

@@ -6,7 +6,7 @@
    carry `novalidate` for the same reason. #}
 
 {% macro field(f, autofocus=false, help=none, type=none) %}
-  <div class="mb-3">
+  <div class="qj-field mb-3">
     {{ f.label(class="form-label") }}
     {{ f(class="form-control" + (" is-invalid" if f.errors else ""),
          autofocus=autofocus, **kwargs) }}
@@ -18,7 +18,7 @@
 {% endmacro %}
 
 {% macro select(f, help=none) %}
-  <div class="mb-3">
+  <div class="qj-field mb-3">
     {{ f.label(class="form-label") }}
     {{ f(class="form-select" + (" is-invalid" if f.errors else ""), **kwargs) }}
     {% if help %}<div class="form-text">{{ help }}</div>{% endif %}
@@ -45,8 +45,16 @@
    on duplicate submissions -- this is UX, not a control. The behaviour lives
    in static/js/loading.js (data-submit-once), not an inline handler, so the
    Content-Security-Policy can forbid inline script entirely (M16). #}
-{% macro submit(label, classes="btn btn-primary") %}
+{% macro submit(label, classes="qj-btn qj-btn--clay") %}
   <button type="submit" class="{{ classes }}" data-submit-once>
     {{ label }}
   </button>
+{% endmacro %}
+
+{# A form's action row: the primary action, then anything else. Keeps the
+   separator and spacing in one place instead of per page, and on a phone
+   each button takes a full row rather than being squeezed below its tap
+   target (qj-ui.css section 17). #}
+{% macro actions() %}
+  <div class="qj-form__actions">{{ caller() }}</div>
 {% endmacro %}

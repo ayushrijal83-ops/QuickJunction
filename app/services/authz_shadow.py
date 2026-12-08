@@ -32,9 +32,17 @@ How a decision is reached, for one request:
 
 What this module deliberately does **not** do:
 
-- **It does not enforce.** ``ORGANIZATION_ROLE_GRANTS`` / ``BRANCH_ROLE_GRANTS``
-  stay empty, ``permissions_for()`` is untouched, and the shadow answer is
-  discarded after the comparison.
+- **It does not enforce** -- meaning *this module* reaches no decision: the
+  shadow answer is compared, recorded and then discarded, and ``require_role``
+  decides on ``users.role`` alone (AUTH-008, still off).
+
+  *Corrected 2026-11-22:* this bullet used to add that the role grant maps
+  "stay empty" and ``permissions_for()`` "is untouched". Both were true at
+  O3.6 and stopped being true when AUTH-007 and AUTH-009 landed -- the maps
+  are populated and service-level ``authorize()`` decides from them. Route
+  enforcement being off is a narrower claim than the one this bullet made,
+  and it is the accurate one. ``tests/test_o3_enforcement_state.py`` pins
+  both halves.
 - **It does not apply R1-R3 or R5.** Those restrictions are
   ``Enforcement.NOT_ENFORCED`` metadata in the policy, and turning them into
   decisions is AUTH-012 / AUTH-013, not this milestone. The target account id
@@ -89,7 +97,9 @@ logger = logging.getLogger(__name__)
 
 P = Permission
 
-# The permission each workforce route would enforce -- the 54 (method, rule)
+# The permission each workforce route would enforce -- the 73 (method, rule)
+# pairs (the count read 54 until 2026-11-22; the map grew and the comment
+# did not, which is why tests/test_o3_enforcement_state.py now pins it)
 # pairs gated by require_role(STAFF, ADMIN) or require_role(ADMIN), keyed the
 # way Flask reports them at request time ("METHOD /rule").
 #
@@ -103,8 +113,16 @@ ROUTE_PERMISSIONS: Mapping[str, Permission] = MappingProxyType({
     "GET /staff/orders/new": P.ORDERS_MANAGE,
     "POST /staff/orders/new": P.ORDERS_MANAGE,
     "POST /staff/orders/<int:order_id>/status": P.ORDERS_MANAGE,
+    "GET /staff/orders/<int:order_id>/receipt": P.ORDERS_VIEW,
+    "POST /staff/orders/<int:order_id>/notes": P.ORDERS_MANAGE,
+    "POST /staff/orders/<int:order_id>/items": P.ORDERS_MANAGE,
+    "POST /staff/orders/<int:order_id>/items/<int:item_id>/notes": P.ORDERS_MANAGE,
+    "POST /staff/orders/<int:order_id>/items/<int:item_id>/quantity": P.ORDERS_MANAGE,
+    "POST /staff/orders/<int:order_id>/items/<int:item_id>/remove": P.ORDERS_MANAGE,
     "POST /staff/orders/<int:order_id>/discount": P.DISCOUNTS_APPLY,
     "POST /staff/orders/<int:order_id>/payment": P.PAYMENTS_RECORD,
+    "POST /staff/orders/<int:order_id>/adjustment": P.PAYMENTS_RECORD,
+    "POST /staff/orders/<int:order_id>/payments/<int:entry_id>/correction": P.PAYMENTS_RECORD,
     "POST /staff/orders/<int:order_id>/payments/<int:entry_id>/refund": P.REFUNDS_CREATE,
     "GET /staff/tables": P.TABLES_OPERATE,
     "POST /staff/tables/<int:table_id>/status": P.TABLES_OPERATE,
@@ -141,6 +159,26 @@ ROUTE_PERMISSIONS: Mapping[str, Permission] = MappingProxyType({
     "POST /admin/settings/restaurant": P.BRANCH_PROFILE_MANAGE,
     "GET /admin/payments": P.PAYMENTS_VIEW,
     "GET /admin/reports": P.REPORTS_VIEW,
+    "GET /admin/reports/operations": P.REPORTS_VIEW,
+    "GET /admin/reports/inventory": P.REPORTS_VIEW,
+    # DC8 / AI-004. Organization-scoped, so Manager and Staff are refused
+    # by the scope rule rather than by anything written here.
+    # DC9 / ORG-004. The first route to use ORGANIZATION_VIEW: AUTH-007
+    # granted it to the organization roles and nothing mapped it, which was
+    # flagged at the time. This is what it is for.
+    "GET /admin/organization": P.ORGANIZATION_VIEW,
+    # DC10 / UX-006. ``settings.pricing.manage`` already means "the
+    # operating settings of this branch"; a Manager is denied it, and when
+    # the restaurant seats people is an owner's decision too.
+    # DC10 / UX-002. The logo is part of the customer-facing restaurant
+    # profile, so it takes that profile's capability.
+    "POST /admin/settings/logo": P.BRANCH_PROFILE_MANAGE,
+    "POST /admin/settings/logo/remove": P.BRANCH_PROFILE_MANAGE,
+    "GET /admin/settings/reservations": P.SETTINGS_PRICING_MANAGE,
+    "POST /admin/settings/reservations": P.SETTINGS_PRICING_MANAGE,
+    "GET /admin/assistant": P.AI_USE,
+    "POST /admin/assistant": P.AI_USE,
+    "GET /admin/accounts/<int:user_id>": P.ACCOUNTS_MANAGE,
     "GET /admin/audit": P.AUDIT_VIEW,
     "GET /admin/accounts": P.ACCOUNTS_MANAGE,
     "GET /admin/accounts/invite": P.ORGANIZATION_MEMBERS_MANAGE,
@@ -148,6 +186,7 @@ ROUTE_PERMISSIONS: Mapping[str, Permission] = MappingProxyType({
     "POST /admin/accounts/<int:user_id>/reset": P.ACCOUNTS_MANAGE,
     "POST /admin/accounts/<int:user_id>/deactivate": P.ACCOUNTS_MANAGE,
     "POST /admin/accounts/<int:user_id>/activate": P.ACCOUNTS_MANAGE,
+    "POST /admin/accounts/<int:user_id>/role": P.ACCOUNTS_MANAGE,
     "GET /admin/staff": P.ACCOUNTS_MANAGE,
     "POST /admin/staff/<int:user_id>/approve": P.ACCOUNTS_MANAGE,
     "POST /admin/staff/<int:user_id>/revoke": P.ACCOUNTS_MANAGE,

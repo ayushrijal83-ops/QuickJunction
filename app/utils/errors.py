@@ -86,7 +86,48 @@ def render_rate_limited(message: str, decision):
     return with_retry_after(render_error(429, message), decision)
 
 
+# D-AUTH-04 (approved 2026-11-17), verbatim. Shown to an authenticated
+# workforce user whose organization context is missing, revoked or
+# inconsistent. Nothing about *why* is ever shown: the reason code goes to
+# the server log only.
+WORKPLACE_ACCESS_MESSAGE = ("Your workplace access could not be verified. "
+                            "Please contact your administrator.")
+PERMISSION_DENIED_MESSAGE = "You do not have access to this resource."
+
+
 def register_error_handlers(app: Flask) -> None:
+    # Imported here, not at module scope: both modules import Flask-side
+    # helpers that import this one.
+    from app.services.auth_context import WorkforceContextError
+    from app.utils.permissions import PermissionDenied
+
+    @app.errorhandler(WorkforceContextError)
+    def handle_workforce_context_error(exc: WorkforceContextError):
+        """AUTH-010 (D-AUTH-04): a broken workforce context is a 403 with a
+        fixed message -- never a 500, never a fallback to compatibility
+        permissions. The reason code and account id are logged for an
+        operator; the client sees neither. JSON callers get a structured
+        body with a stable code."""
+        from app.utils.authorization import get_current_user
+
+        user = get_current_user()
+        app.logger.warning("Workforce context refused (code=%s, user_id=%s)", exc.code,
+                           getattr(user, "id", None))
+        if wants_html():
+            return render_template("errors/workplace_access.html", status=403,
+                                   message=WORKPLACE_ACCESS_MESSAGE), 403
+        return jsonify(error={"status": 403, "code": "workplace_access_unverified",
+                              "message": WORKPLACE_ACCESS_MESSAGE}), 403
+
+    @app.errorhandler(PermissionDenied)
+    def handle_permission_denied(exc: PermissionDenied):
+        """AUTH-009: a service refused an actor that lacks the permission.
+        Reached only when a route did not gate first (a bypass, or a new
+        caller), so it is logged; the response is the ordinary 403."""
+        app.logger.warning("Service-level permission denied (%s)",
+                           getattr(getattr(exc, "permission", None), "value", None))
+        return render_error(403, PERMISSION_DENIED_MESSAGE)
+
     @app.errorhandler(HTTPException)
     def handle_http_exception(exc: HTTPException):
         # Werkzeug's own descriptions are safe: they never include internals.

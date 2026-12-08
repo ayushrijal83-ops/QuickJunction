@@ -1,4 +1,4 @@
-"""Quick Junction -- backup encryption at rest.
+"""TAVORA -- backup encryption at rest.
 
 Uses `cryptography`'s Fernet (AES-128-CBC + HMAC-SHA256, authenticated
 symmetric encryption) -- a maintained, audited implementation, not a

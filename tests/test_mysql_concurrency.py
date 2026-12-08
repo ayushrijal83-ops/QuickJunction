@@ -230,6 +230,7 @@ def test_two_admins_deactivating_each_other_leave_one_admin(app, db):
     instant. The admin-row locks serialise them; the second sees the first's
     change and is refused, so an active admin always remains."""
     from app.services.accounts import AccountError, set_active
+    from app.utils.permissions import PermissionDenied
 
     for round_no in range(ROUNDS):
         a = make_user(username=f"adm_a{round_no}", email=f"adm_a{round_no}@example.com", role=Role.ADMIN).id
@@ -244,7 +245,19 @@ def test_two_admins_deactivating_each_other_leave_one_admin(app, db):
                 try:
                     set_active(_db.session.get(User, actor_id), _db.session.get(User, target_id), False)
                     return "ok"
-                except AccountError:
+                except (AccountError, PermissionDenied):
+                    # Two refusals are both correct here, and which one the
+                    # loser gets is genuinely racy -- this test failed
+                    # intermittently on MySQL under load for expecting only
+                    # the first. If the winner commits before the loser's
+                    # authorization is resolved, the loser has by then been
+                    # deactivated itself, so it is refused for *lacking the
+                    # permission* rather than for the account rule. A
+                    # deactivated admin being unable to deactivate anyone is
+                    # exactly the behaviour wanted, so both count as refused.
+                    # What must hold either way is asserted below and is
+                    # unchanged: exactly one success, one refusal, and one
+                    # active admin left.
                     return "refused"
             return act
 

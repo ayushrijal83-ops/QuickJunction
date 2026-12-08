@@ -4,7 +4,7 @@ tests/test_backup_restore.py::test_live_backup_and_restore_drill already
 proves the backup/restore *mechanism* for real, against MySQL -- but only
 for one small, custom table (``qj_backup_drill``) it creates for the
 purpose, with no foreign keys and no CHECK constraints. It does not, and
-was never meant to, prove that the *actual Quick Junction schema* --
+was never meant to, prove that the *actual TAVORA schema* --
 ``orders``/``payments``/``payment_ledger_entries``, with their real FKs and
 CHECK constraints -- round-trips correctly, or that a restored copy's
 financial data still passes ``scripts/audit_payment_ledger.py``'s
@@ -68,7 +68,7 @@ from app.extensions import db as _db
 from app.models.payment_ledger import LedgerEntryType, PaymentLedgerEntry
 from app.services.payment_ledger import record_ledger_payment, refund_ledger_payment
 from scripts.audit_payment_ledger import run_audit
-from tests.conftest import assert_disposable_test_database, make_legacy_payment, refund_legacy_payment, wipe_mysql_schema
+from tests.conftest import admin_actor, assert_disposable_test_database, make_legacy_payment, refund_legacy_payment, wipe_mysql_schema
 from tests.test_payments import member
 from tests.test_restaurant_ops import customer, place
 
@@ -107,7 +107,7 @@ def test_real_schema_backup_restore_audit_drill(mysql_test_url, db, tmp_path):
     # --- seed: a fully-paid ledger-native order, with a partial refund ------
     full_order, full_cashier = _paid_order(price="40.00", qty=1)
     full_entry = record_ledger_payment(full_order, str(full_order.total), "cash", full_cashier)
-    refund_ledger_payment(full_entry, "5.00", "customer complaint", full_cashier)
+    refund_ledger_payment(full_entry, "5.00", "customer complaint", admin_actor())
     _db.session.refresh(full_order)
     assert full_order.amount_settled == full_order.total - D("5.00")
 

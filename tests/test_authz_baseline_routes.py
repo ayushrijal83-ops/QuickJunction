@@ -132,7 +132,18 @@ ROUTES = [
     # --- public -----------------------------------------------------------------------------
     Route("/", "GET", "public"),
     Route("/health", "GET", "public"),
+    # PRODUCTION_READINESS D7: not public, and gated on a shared token
+    # rather than a session, because the caller is an orchestrator. With no
+    # token configured -- which is every test and every installation that
+    # has not set one -- it answers 404 exactly as an unknown path would, so
+    # the same answer for every role is the property under test.
+    Route("/readyz", "GET", "public", ok_status=404),
     Route("/static/<path:filename>", "GET", "public", path=lambda w: "/static/css/app.css"),
+    # UX-002: the logo appears in the header of customer pages and on
+    # printed receipts, so it is public like the stylesheet. With no logo
+    # configured -- which is the baseline world -- it is a 404, and that is
+    # the same answer for everyone, which is the property under test here.
+    Route("/branding/logo", "GET", "public", ok_status=404),
     Route("/menu", "GET", "public"),
     Route("/menu/<int:item_id>", "GET", "public", path=lambda w: f"/menu/{w.item.id}", ok_text="Dal Bhat"),
     Route("/locale", "POST", "public", data=lambda w: {"lang": "ne", "next": "/menu"}, ok_status=303,
@@ -166,12 +177,23 @@ ROUTES = [
 
     # --- any signed-in account -------------------------------------------------------------------
     Route("/account/", "GET", "login"),
+    Route("/account/profile", "GET", "login",
+          note="CUST-003: your own details. Any signed-in account may edit its own; the "
+               "service reads no user id, role or status from the request"),
+    Route("/account/profile", "POST", "login",
+          data=lambda w: {"username": "renamed_by_test", "email": "renamed@example.com"},
+          ok_status=302, ok_location="/account/profile"),
     Route("/account/password", "GET", "login"),
     Route("/account/password", "POST", "login",
           data=lambda w: {"current_password": PASSWORD, "password": NEW_PASSWORD, "password_confirm": NEW_PASSWORD},
           ok_status=302, ok_location="/account/"),
     Route("/logout", "POST", "login", data=lambda w: {}, ok_status=302, ok_location="/login"),
     Route("/orders", "GET", "login", note="lists only the caller's own orders"),
+    # CUST-014: the caller's own payment and refund entries across their
+    # orders. Same gate as /orders -- any signed-in account may read it, and
+    # the ownership filter is inside the query, so a staff or admin caller
+    # sees their own (empty) history rather than anyone else's.
+    Route("/orders/payments", "GET", "login", note="lists only the caller's own ledger entries"),
     Route("/orders/<int:order_id>", "GET", "login_owned", path=lambda w: f"/orders/{w.order.id}"),
     Route("/orders/<int:order_id>/cancel", "POST", "login_owned", path=lambda w: f"/orders/{w.order.id}/cancel",
           data=lambda w: {"reason": "changed my mind"}, ok_status=302, ok_location="/orders/",
@@ -251,6 +273,96 @@ ROUTES = [
     Route("/admin/menu", "GET", "staff", note="the menu list is shared by staff and admin"),
 
     # --- admin only ------------------------------------------------------------------------------------
+    # --- DC3: notes, open-order editing and the receipt -----------------------------------------
+    # --- DC10: the logo (UX-002) -------------------------------------------------------------
+    #
+    # Both POSTs run with no file attached, so the service refuses and
+    # flashes. That is the right shape for this baseline: it exercises the
+    # gate and the refusal path without the run depending on image bytes,
+    # and `tests/test_branding.py` covers the upload itself.
+    Route("/admin/settings/logo", "POST", "admin", data=lambda w: {},
+          ok_status=302, ok_location="/admin/settings/restaurant",
+          note="UX-002: upload. Gated on branch.profile.manage, like the rest of the profile"),
+    Route("/admin/settings/logo/remove", "POST", "admin", data=lambda w: {},
+          ok_status=302, ok_location="/admin/settings/restaurant",
+          note="UX-002: removal. Idempotent -- removing nothing is not an error"),
+
+    # --- DC10: configurable booking times ----------------------------------------------------
+    Route("/admin/settings/reservations", "GET", "admin", ok_text="Booking times",
+          note="UX-006: the sittings and the booking horizon"),
+    Route("/admin/settings/reservations", "POST", "admin",
+          data=lambda w: {"first_slot_hour": 11, "last_slot_hour": 21,
+                          "slot_length_hours": 2, "max_days_ahead": 60},
+          ok_status=302, ok_location="/admin/settings/reservations",
+          note="UX-006: saving the same values as the defaults, so the baseline run "
+               "changes no behaviour while still exercising the write path"),
+
+    # --- DC9: the organization overview ------------------------------------------------------
+    Route("/admin/organization", "GET", "admin", ok_text="This installation",
+          note="ORG-004: the local organization, branch and installation identity, plus "
+               "membership. Read-only -- no form, no POST, and consistency issues are "
+               "reported for an operator rather than repaired"),
+
+    # --- DC8: the AI assistant --------------------------------------------------------------
+    #
+    # Owner and Organization Admin only (AI-004). Under test, cloud AI is
+    # off and unkeyed (config.TestingConfig), so an authorized GET renders
+    # the "switched off" state -- which is the point: the gate is the
+    # permission, and an authorized person reaching a page that tells them
+    # the feature is off is correct behaviour, not a failure.
+    Route("/admin/assistant", "GET", "admin", ok_text="Business assistant",
+          note="AI-004: the assistant page. Organization-scoped permission, so a Manager "
+               "or Staff member is refused by the scope rule"),
+    Route("/admin/assistant", "POST", "admin", data=lambda w: {"question": "How did we do?"},
+          ok_text="Business assistant",
+          note="AI-004/AI-009: asking with cloud AI off is refused by the service and "
+               "flashed, so the page still renders 200 for an authorized actor"),
+
+    # --- DC7: the inventory and usage report -----------------------------------------------
+    Route("/admin/reports/inventory", "GET", "admin", ok_text="Ingredient usage",
+          note="INV-006: consumption, wastage, purchases and corrections per ingredient. "
+               "Quantities only -- stock is not valued (D-INV-01 undecided)"),
+
+    # --- DC5: the operational report and the account detail page ---------------------------
+    Route("/admin/reports/operations", "GET", "admin", ok_text="Kitchen preparation",
+          note="ADMIN-013: preparation times, turnover and bookings. Read-only"),
+    Route("/admin/accounts/<int:user_id>", "GET", "admin",
+          path=lambda w: f"/admin/accounts/{w.accounts['customer'].id}", ok_text="Lifetime spend",
+          note="ADMIN-005: one account's orders, money and bookings. Read-only -- every "
+               "action on an account stays on its own POST route with its own target rules"),
+    Route("/staff/orders/<int:order_id>/receipt", "GET", "staff",
+          path=lambda w: f"/staff/orders/{w.order.id}/receipt", ok_text="Subtotal",
+          note="POS-010: the printable bill. Read-only, so a reprint changes nothing"),
+    Route("/staff/orders/<int:order_id>/notes", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.order.id}/notes", data=lambda w: {"notes": "no onions"},
+          ok_status=302, ok_location="/staff/orders/",
+          effect=lambda w: _fresh(Order, w.order.id).notes == "no onions",
+          note="POS-006: the whole-order note, shown to staff and the kitchen"),
+    Route("/staff/orders/<int:order_id>/items", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.order.id}/items",
+          data=lambda w: {"menu_item_id": w.item.id, "quantity": 1}, ok_status=302,
+          ok_location="/staff/orders/", note="POS-005: add a line; the service re-prices the order"),
+    Route("/staff/orders/<int:order_id>/items/<int:item_id>/notes", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.order.id}/items/{w.order.items[0].id}/notes",
+          data=lambda w: {"notes": "extra spicy"}, ok_status=302, ok_location="/staff/orders/",
+          note="POS-006: a note on one line"),
+    Route("/staff/orders/<int:order_id>/items/<int:item_id>/quantity", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.order.id}/items/{w.order.items[0].id}/quantity",
+          data=lambda w: {"quantity": 3}, ok_status=302, ok_location="/staff/orders/",
+          note="POS-005: change a line's quantity"),
+    Route("/staff/orders/<int:order_id>/items/<int:item_id>/remove", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.order_b.id}/items/{w.order_b.items[0].id}/remove",
+          data=lambda w: {}, ok_status=302, ok_location="/staff/orders/",
+          note="POS-005: remove a line. Uses order_b, whose single line makes the "
+               "'keep at least one item' rule the outcome -- a 302 with a flash, not a 4xx"),
+    Route("/staff/orders/<int:order_id>/adjustment", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.paid_order.id}/adjustment",
+          data=lambda w: {"amount": "-1.00", "reason": "drawer counted short"}, ok_status=302,
+          ok_location="/staff/orders/", note="FIN-004: a standalone signed ledger adjustment"),
+    Route("/staff/orders/<int:order_id>/payments/<int:entry_id>/correction", "POST", "staff",
+          path=lambda w: f"/staff/orders/{w.paid_order.id}/payments/{w.payment_entry.id}/correction",
+          data=lambda w: {"amount": "-1.00", "reason": "mis-keyed"}, ok_status=302,
+          ok_location="/staff/orders/", note="FIN-004: a signed correction to one payment entry"),
     Route("/staff/orders/<int:order_id>/payments/<int:entry_id>/refund", "POST", "admin",
           path=lambda w: f"/staff/orders/{w.paid_order.id}/payments/{w.payment_entry.id}/refund",
           data=lambda w: {"amount": "1.00", "reason": "cold food"}, ok_status=302, ok_location="/staff/orders/",
@@ -302,7 +414,7 @@ ROUTES = [
     Route("/admin/settings/restaurant", "GET", "admin"),
     Route("/admin/settings/restaurant", "POST", "admin",
           data=lambda w: {"name": "Cafe Himalaya", "tagline": "", "address": "", "phone": "", "email": "",
-                          "default_locale": "en"},
+                          "default_locale": "en", "receipt_paper_width": "80mm"},
           ok_status=302, ok_location="/admin/settings/restaurant"),
     Route("/admin/payments", "GET", "admin"),
     Route("/admin/reports", "GET", "admin"),
@@ -321,6 +433,12 @@ ROUTES = [
     Route("/admin/accounts/<int:user_id>/activate", "POST", "admin",
           path=lambda w: f"/admin/accounts/{w.target_inactive.id}/activate", data=lambda w: {}, ok_status=302,
           ok_location="/admin/accounts", effect=lambda w: _fresh(User, w.target_inactive.id).is_active),
+    Route("/admin/accounts/<int:user_id>/role", "POST", "admin",
+          path=lambda w: f"/admin/accounts/{w.target_staff.id}/role", data=lambda w: {"role": "manager"},
+          ok_status=302, ok_location="/admin/accounts",
+          effect=lambda w: _fresh(User, w.target_staff.id).role is Role.MANAGER,
+          note="DC1 AUTH-016/017: changing a workforce role (accounts.manage at the route; the "
+               "change itself needs organization.admins.manage or branch.members.manage)"),
     Route("/admin/staff", "GET", "admin"),
     Route("/admin/staff/<int:user_id>/approve", "POST", "admin",
           path=lambda w: f"/admin/staff/{w.target_pending.id}/approve", data=lambda w: {}, ok_status=302,
@@ -350,7 +468,16 @@ def test_route_inventory_is_complete(app):
     # static-file rule. A path served by separate GET and POST rules (e.g.
     # /checkout, /reservations) counts twice, as Flask registers it.
     rules = [r for r in app.url_map.iter_rules() if not r.rule.startswith("/_test/")]
-    assert len([r for r in rules if r.endpoint != "static"]) == 71
+    # DC1 added POST /admin/accounts/<id>/role; DC6 (FIN-004) added the
+    # adjustment and correction routes; DC2 (CUST-003) added /account/profile;
+    # DC3 added the receipt, the two notes routes and the three item routes;
+    # DC5 added the operations report and the account detail page; DC7 added
+    # the inventory report; DC8 added the assistant; DC9 added the
+    # organization overview; DC10 added the booking times, the two logo
+    # routes and the public logo endpoint; deployment preparation added the
+    # readiness probe; the completion campaign added the customer payment
+    # history (CUST-014).
+    assert len([r for r in rules if r.endpoint != "static"]) == 92
     assert [r.rule for r in rules if r.endpoint == "static"] == ["/static/<path:filename>"]
 
 

@@ -14,8 +14,11 @@ from sqlalchemy.orm import selectinload
 from app.extensions import db
 from app.models.order import Order, OrderStatus
 from app.models.restaurant_table import MAX_CAPACITY, MIN_CAPACITY, RestaurantTable, TableStatus
+from app.models.user import User
 from app.services.audit import commit_with
 from app.services.errors import ValidationError
+from app.services.access import authorize, authorize_actor
+from app.utils.permissions import Permission
 
 S = TableStatus
 ALLOWED_TABLE_TRANSITIONS: dict[TableStatus, frozenset[TableStatus]] = {
@@ -65,7 +68,9 @@ def _commit_or_duplicate(name: str, audit=None, *args) -> None:
         raise TableError({"name": [f"A table named {name!r} already exists."]})
 
 
-def create_table(name: str | None, capacity, *, audit=None) -> RestaurantTable:
+def create_table(name: str | None, capacity, *, actor: User | None = None, audit=None) -> RestaurantTable:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.TABLES_MANAGE)
     name, capacity = _validated(name, capacity)
     table = RestaurantTable(name=name, capacity=capacity, status=TableStatus.AVAILABLE)
     db.session.add(table)
@@ -73,15 +78,19 @@ def create_table(name: str | None, capacity, *, audit=None) -> RestaurantTable:
     return table
 
 
-def update_table(table: RestaurantTable, name: str | None, capacity, *, audit=None) -> None:
+def update_table(table: RestaurantTable, name: str | None, capacity, *, actor: User | None = None, audit=None) -> None:
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.TABLES_MANAGE)
     table.name, table.capacity = _validated(name, capacity)
     _commit_or_duplicate(table.name, audit, table)
 
 
-def change_table_status(table: RestaurantTable, raw_status: str | None, *, audit=None) -> TableStatus:
+def change_table_status(table: RestaurantTable, raw_status: str | None, *, actor: User | None = None, audit=None) -> TableStatus:
     """Returns the previous status; raises ``TableError`` on an unknown value
     or a transition outside the allow-list. ``audit(previous)`` adds the
     audit row in the same transaction."""
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.TABLES_OPERATE)
     try:
         new_status = TableStatus(raw_status)
     except ValueError:

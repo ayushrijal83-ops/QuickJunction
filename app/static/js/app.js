@@ -1,4 +1,4 @@
-/* Quick Junction UI behaviour (final UI pass). Progressive enhancement only:
+/* TAVORA UI behaviour (final UI pass). Progressive enhancement only:
  * every form, link and flash message works without this file. Nothing here
  * changes what is submitted -- the server stays the authority on every rule.
  *

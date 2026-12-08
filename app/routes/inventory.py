@@ -25,7 +25,9 @@ from app.services.inventory import (
     MANUAL_TYPES,
     InventoryError,
     add_to_recipe,
+    coerce_movement_type,
     history,
+    history_page,
     list_ingredients,
     movement_totals,
     recipe_lines,
@@ -34,7 +36,10 @@ from app.services.inventory import (
     set_recipe,
     since_days,
 )
-from app.utils.authorization import get_current_user, require_role
+from app.services.access import holds
+from app.utils.authorization import get_current_user
+from app.utils.paging import coerce_page
+from app.utils.permissions import Permission, permission_required
 from app.utils.clock import db_today
 from app.utils.request_meta import client_ip, user_agent
 
@@ -65,7 +70,7 @@ def _ingredient(ingredient_id: int) -> Ingredient:
 
 
 @inventory_bp.get("/staff/inventory")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.INVENTORY_VIEW)
 def stock():
     days = request.args.get("days", 30, type=int)
     days = days if days in WINDOWS else 30
@@ -82,16 +87,35 @@ def stock():
 
 
 @inventory_bp.get("/staff/inventory/<int:ingredient_id>")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.INVENTORY_VIEW)
 def detail(ingredient_id: int):
     ingredient = _ingredient(ingredient_id)
-    allowed = [t for t in MANUAL_TYPES if t != MovementType.ADJUSTMENT or get_current_user().role == Role.ADMIN]
-    return render_template("inventory/detail.html", ingredient=ingredient, movements=history(ingredient),
+    # Which manual movements this person may record. ADJUSTMENT is the
+    # signed correction, so it is gated on INVENTORY_ADJUST -- the
+    # permission ``record_movement`` itself enforces.
+    #
+    # This replaced a ``get_current_user().role == Role.ADMIN`` test, which
+    # was a legacy global-role check left over from before membership
+    # authorization (DC1). Owner, Admin **and Manager** all hold
+    # INVENTORY_ADJUST, so a Manager was shown no adjustment option
+    # although the service would have accepted one from them. The service
+    # was always right; only this list was wrong.
+    adjuster = holds(get_current_user(), Permission.INVENTORY_ADJUST)
+    allowed = [t for t in MANUAL_TYPES if t != MovementType.ADJUSTMENT or adjuster]
+    # INV-003: paged, so an ingredient's older movements are reachable --
+    # stock history is what you go back to when something has gone wrong.
+    movement_type = coerce_movement_type(request.args.get("type"))
+    page = history_page(ingredient, coerce_page(request.args.get("page")),
+                        movement_type=movement_type)
+    return render_template("inventory/detail.html", ingredient=ingredient,
+                           movements=page.rows, page=page,
+                           movement_filter=movement_type.value if movement_type else "",
+                           all_types=sorted(t.value for t in MovementType),
                            form=StockMovementForm(), movement_types=allowed)
 
 
 @inventory_bp.post("/staff/inventory/<int:ingredient_id>/movement")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.INVENTORY_RECORD)
 def movement(ingredient_id: int):
     ingredient = _ingredient(ingredient_id)
     form = StockMovementForm()
@@ -119,7 +143,7 @@ def _save(ingredient: Ingredient | None):
     if form.validate_on_submit():
         try:
             saved = save_ingredient(ingredient, form.name.data, form.unit.data, form.minimum_quantity.data,
-                                    form.is_active.data, audit=lambda i: _audit(
+                                    form.is_active.data, actor=get_current_user(), audit=lambda i: _audit(
                                         AuditEvent.STOCK_ITEM_SAVED, {"ingredient_id": i.id,
                                                                       "created": ingredient is None}))
         except InventoryError as exc:
@@ -133,19 +157,19 @@ def _save(ingredient: Ingredient | None):
 
 
 @inventory_bp.route("/admin/inventory/new", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.INVENTORY_MANAGE)
 def new():
     return _save(None)
 
 
 @inventory_bp.route("/admin/inventory/<int:ingredient_id>/edit", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.INVENTORY_MANAGE)
 def edit(ingredient_id: int):
     return _save(_ingredient(ingredient_id))
 
 
 @inventory_bp.route("/admin/menu/<int:item_id>/recipe", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.MENU_MANAGE)
 def recipe(item_id: int):
     item = db.session.get(MenuItem, item_id)
     if item is None:
@@ -158,10 +182,10 @@ def recipe(item_id: int):
         # The audit row rides on the last commit of the save.
         audit = lambda: _audit(AuditEvent.RECIPE_UPDATED, {"menu_item_id": item.id})  # noqa: E731
         try:
-            set_recipe(item, quantities, audit=None if add_id else audit)
+            set_recipe(item, quantities, actor=get_current_user(), audit=None if add_id else audit)
             if add_id:
                 add_to_recipe(item, _ingredient(int(add_id)) if add_id.isdigit() else abort(404), add_qty,
-                              audit=audit)
+                              actor=get_current_user(), audit=audit)
         except InventoryError as exc:
             db.session.rollback()
             _flash_errors(exc)

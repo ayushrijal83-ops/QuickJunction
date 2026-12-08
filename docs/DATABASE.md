@@ -1,5 +1,36 @@
 # Database — Milestone 09
 
+> **Scope note (INT-005, reviewed 2026-11-20).** This document describes the
+> schema **as designed at Milestone 09** and explains the patterns the rest of
+> the schema follows — the `CHECK`-constraint enum pattern, the many-to-many
+> join, the snapshot columns. Those explanations are still accurate and are why
+> the document is kept.
+>
+> It is **not** a complete table inventory. The schema now has **26 tables
+> across 26 migrations (head `c3a9e5d17f64`)**. The tables added after M09, and
+> the work that introduced each, are:
+>
+> | Table | Introduced by |
+> | --- | --- |
+> | `account_tokens` | M4 — one-time invitation and reset codes |
+> | `restaurant_profile` | M5 — the restaurant's own identity (incl. `receipt_paper_width`, D-POS-02) |
+> | `category_translations`, `menu_item_translations` | M5 — Nepali menu text |
+> | `pricing_settings` | M5/M6 — tax rate and staff discount cap |
+> | `restaurant_tables`, `reservations` | M2/M3 — tables and bookings |
+> | `payments` | M11 — **legacy, historical only; nothing writes to it** |
+> | `payment_ledger_entries` | M7.5.1 — the authoritative financial record |
+> | `ingredients`, `menu_item_ingredients`, `stock_movements` | M13 — inventory |
+> | `organizations`, `branches`, `installation` | O1 — local organization identity |
+> | `organization_memberships`, `branch_assignments` | O2/O3 — membership and roles |
+> | `ai_usage_events` | DC8 — local AI usage metering (AI-007) |
+> | `reservation_settings` | DC10 — configurable booking slots (UX-006) |
+>
+> For the current authoritative definition of any table, read
+> `app/models/` — it is the source the migrations are tested against
+> (`tests/test_migrations.py::test_migrated_schema_matches_models`).
+> `docs/STATUS.md` carries the current counts.
+
+
 Covers every model group that exists so far: the Milestone 02 auth/audit
 core, the Milestone 03 menu data layer, and this milestone's cart/order
 tables. No cart table exists -- the cart is session-only (see

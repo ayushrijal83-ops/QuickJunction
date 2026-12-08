@@ -35,7 +35,7 @@
           <form method="post" action="{{ url_for('reservations.cancel', reservation_id=r.id) }}" class="mt-4"
                 data-confirm="Cancel this reservation?" data-confirm-body="Your table will be released for other guests. This cannot be undone."
                 data-confirm-ok="Cancel reservation" data-confirm-cancel="Keep reservation">
-            {{ form.csrf_token }}
+            {{ form.csrf_token(id=False) if form.csrf_token }}
             <button class="btn btn-outline-danger w-100" type="submit">Cancel reservation</button>
           </form>
         {% endif %}

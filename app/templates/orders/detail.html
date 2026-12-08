@@ -2,6 +2,14 @@
 {% from "partials/_dashboard.html" import steps %}
 {% block title %}Order #{{ order.id }} &mdash; {{ restaurant.name }}{% endblock %}
 
+{#- CUST-013: while the order is still moving, the page refreshes itself so
+    the status follows the kitchen without the customer reloading. The same
+    lightweight mechanism the kitchen board uses (D-UX-02: no new
+    infrastructure, and it works with no JavaScript). It stops once the
+    order reaches a terminal state, so a finished page does not keep
+    polling. 30 s matches the kitchen board's interval. -#}
+{% block head %}{% if order.status.value not in ("completed", "cancelled") %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
+
 {% block content %}
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
@@ -84,13 +92,41 @@
             <span class="text-secondary">{{ order.payment.method.value }}, {{ order.payment.captured_at.strftime("%d %b %Y %H:%M") }}</span>
           {% endif %}
         </div>
+        {# CUST-014: the customer sees every payment *and* every refund from
+           the ledger -- refund entries used to be omitted here, so a refunded
+           order showed the payment and no sign of the money coming back.
+           CUST-014/FIN-008: the same rows, in the same order, as the staff
+           page and /admin/payments read. #}
         {% for e in payment_entries %}
-          <p class="small text-secondary mb-0 mt-2">{{ e.amount | money }} &middot; {{ e.method.value }}, {{ e.created_at.strftime("%d %b %Y %H:%M") }}{% if e.refunded_amount > 0 %} &middot; refunded {{ e.refunded_amount | money }}{% endif %}</p>
+          <p class="small text-secondary mb-0 mt-2">Paid {{ e.amount | money }} &middot; {{ e.method.value }}, {{ e.created_at.strftime("%d %b %Y %H:%M") }}</p>
         {% else %}
           {% if order.payment and order.payment.refunded_amount > 0 %}
             <p class="small text-secondary mb-0 mt-2">Refunded {{ order.payment.refunded_amount | money }}</p>
           {% endif %}
         {% endfor %}
+        {% for e in order.ledger_entries if e.entry_type.value == "refund" %}
+          {# The amount and the date, not the reason: a refund reason is a
+             staff note (it can name a complaint or a colleague) and belongs
+             to the staff page, /admin/payments and the audit log. #}
+          <p class="small text-secondary mb-0 mt-2">Refunded {{ -e.amount | money }} &middot; {{ e.created_at.strftime("%d %b %Y %H:%M") }}</p>
+        {% endfor %}
+        {# CUST-015 / FIN-005: what is still owed on this order, shown to the
+           customer -- it used to appear only on the staff page, so a
+           partially paid or completed-but-unpaid bill was invisible here.
+           Computed from the ledger (total - amount_settled), the same figure
+           every other interface shows. #}
+        {% set balance_due = order.total - order.amount_settled %}
+        {% if balance_due > 0 and order.status.value != "cancelled" and order.amount_settled > 0 %}
+          <dl class="qj-summary mt-3 mb-0">
+            <div><dt>Paid so far</dt><dd class="qj-price">{{ order.amount_settled | money }}</dd></div>
+            <div class="qj-summary__total"><dt>Still to pay</dt><dd class="qj-price">{{ balance_due | money }}</dd></div>
+          </dl>
+          <p class="small text-secondary mb-0 mt-2">Settle the remainder with our staff.</p>
+        {% elif balance_due > 0 and order.status.value == "completed" %}
+          <p class="small text-secondary mb-0 mt-3">
+            <strong class="qj-price">{{ balance_due | money }}</strong> still to pay &mdash; settle with our staff.
+          </p>
+        {% endif %}
       </div>
     </div>
 
@@ -102,7 +138,7 @@
         <form method="post" action="{{ url_for('orders.cancel', order_id=order.id) }}" novalidate
               data-confirm="Cancel order #{{ order.id }}?" data-confirm-body="The kitchen will not prepare it. This action cannot be undone."
               data-confirm-ok="Cancel order" data-confirm-cancel="Keep order">
-          {{ cancel_form.csrf_token }}
+          {{ cancel_form.csrf_token(id=False) if cancel_form.csrf_token }}
           <input class="form-control form-control-sm mb-2" name="reason" maxlength="255"
                  placeholder="Reason (optional)" aria-label="Cancellation reason">
           <button type="submit" class="btn btn-outline-danger w-100">Cancel order</button>

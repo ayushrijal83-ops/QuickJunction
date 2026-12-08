@@ -413,3 +413,74 @@ def test_28_cart_cleared_after_successful_checkout(client, db):
 
     body = client.get("/cart").get_data(as_text=True)
     assert "Your cart is empty." in body
+
+
+# --- CUST-012 / NFR-001: the customer's own history is paged ------------------
+#
+# ``list_orders_for_user`` is unbounded by design and its docstring reserves
+# it for internally-capped reads. The history page grows for the life of the
+# account, so it must use ``list_orders_for_user_page``. These tests exist
+# because the route was left on the unbounded call after POS-014 added the
+# paged one: nothing failed, the page just grew without limit.
+
+
+def test_order_history_is_paged_and_does_not_render_every_order(client, db):
+    from app.utils.paging import PAGE_SIZE
+
+    item = make_menu_item(price="10.00")
+    user = make_user(username="paged_customer", email="paged_customer@example.com", password=PASSWORD)
+    orders = [checkout(user.id, {str(item.id): 1}) for _ in range(PAGE_SIZE + 5)]
+
+    login(client, "paged_customer")
+    body = client.get("/orders").get_data(as_text=True)
+
+    # Newest first: the most recent page-size orders are present and the
+    # oldest -- which an unbounded query would have rendered -- are not.
+    # "<" terminates the id so that "Order #1" does not match "Order #19".
+    assert f"Order #{orders[-1].id}<" in body
+    assert f"Order #{orders[0].id}<" not in body
+    assert body.count("Order #") <= PAGE_SIZE * 2  # table row and mobile card per order
+    assert "Next" in body
+
+
+def test_order_history_second_page_shows_the_remainder(client, db):
+    from app.utils.paging import PAGE_SIZE
+
+    item = make_menu_item(price="10.00")
+    user = make_user(username="paged_customer2", email="paged_customer2@example.com", password=PASSWORD)
+    orders = [checkout(user.id, {str(item.id): 1}) for _ in range(PAGE_SIZE + 3)]
+
+    login(client, "paged_customer2")
+    body = client.get("/orders?page=2").get_data(as_text=True)
+
+    assert f"Order #{orders[0].id}<" in body       # oldest falls to page 2
+    assert f"Order #{orders[-1].id}<" not in body  # newest stayed on page 1
+    assert "Previous" in body
+
+
+def test_order_history_paging_still_shows_only_the_requesting_customer(client, db):
+    """The ownership filter lives in the query; paging must not widen it."""
+    from app.utils.paging import PAGE_SIZE
+
+    item = make_menu_item(price="10.00")
+    mine = make_user(username="paged_mine", email="paged_mine@example.com", password=PASSWORD)
+    theirs = make_user(username="paged_theirs", email="paged_theirs@example.com", password=PASSWORD)
+    for _ in range(PAGE_SIZE + 2):
+        checkout(mine.id, {str(item.id): 1})
+    other = checkout(theirs.id, {str(item.id): 1})
+
+    login(client, "paged_mine")
+    for page in ("/orders", "/orders?page=2"):
+        assert f"Order #{other.id}<" not in client.get(page).get_data(as_text=True)
+
+
+def test_order_history_rejects_a_nonsense_page_rather_than_erroring(client, db):
+    item = make_menu_item(price="10.00")
+    user = make_user(username="paged_junk", email="paged_junk@example.com", password=PASSWORD)
+    order = checkout(user.id, {str(item.id): 1})
+
+    login(client, "paged_junk")
+    for junk in ("?page=0", "?page=-4", "?page=abc", "?page=99999999999999999999"):
+        resp = client.get("/orders" + junk)
+        assert resp.status_code == 200
+    assert f"Order #{order.id}<" in client.get("/orders?page=abc").get_data(as_text=True)

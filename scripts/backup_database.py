@@ -1,4 +1,4 @@
-"""Quick Junction -- MySQL backup (M7.2).
+"""TAVORA -- MySQL backup (M7.2).
 
     python scripts/backup_database.py
     python scripts/backup_database.py --database-url mysql+pymysql://qj_user:...@127.0.0.1:3306/quick_junction_test

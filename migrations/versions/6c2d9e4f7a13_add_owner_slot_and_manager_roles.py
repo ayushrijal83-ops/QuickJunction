@@ -193,6 +193,29 @@ def _index_present(conn, table: str, name: str) -> bool:
     return name in {i["name"] for i in sa.inspect(conn).get_indexes(table)}
 
 
+def _unescape_mysql_clause(clause: str) -> str:
+    r"""Undo the escaping MySQL applies to ``CHECK_CONSTRAINTS.CHECK_CLAUSE``.
+
+    MySQL 8 stores the normalised expression with its string literals
+    **escaped** and charset-introduced, so the allow-list above comes back as::
+
+        (`role` in (_utf8mb4\'admin\',_utf8mb4\'staff\'))
+
+    Read literally, ``_QUOTED`` then captures ``admin\`` -- the value plus the
+    trailing backslash -- so every comparison below fails and this migration
+    refuses a database that is in fact perfectly fine. That is exactly what
+    happened the first time the revision was run on MySQL 8.0.46: the
+    allow-list values are correct, but the text they are read from is escaped.
+
+    Only the two sequences MySQL actually emits here are undone, in the right
+    order (backslash-backslash before backslash-quote), and nothing else about
+    the expression is rewritten: the charset introducers and the ``cast(...)``
+    wrapper MySQL may add are harmless, because only the quoted values are
+    compared.
+    """
+    return clause.replace("\\\\", "\\").replace("\\'", "'")
+
+
 def _check_clause(conn, table: str, name: str):
     """The stored text of a named CHECK on ``table``, or None when absent."""
     if conn.dialect.name == "mysql":
@@ -202,7 +225,7 @@ def _check_clause(conn, table: str, name: str):
             "ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME "
             "WHERE cc.CONSTRAINT_SCHEMA = DATABASE() AND cc.CONSTRAINT_NAME = :n AND tc.TABLE_NAME = :t"),
             {"n": name, "t": table}).first()
-        return None if row is None else str(row[0])
+        return None if row is None else _unescape_mysql_clause(str(row[0]))
     for check in sa.inspect(conn).get_check_constraints(table):
         if check["name"] == name:
             return str(check["sqltext"])

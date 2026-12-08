@@ -1,5 +1,13 @@
 # Phase 3 — Product improvements and role-based access
 
+> **Dated record (INT-005, reviewed 2026-11-20).** This document records the
+> state of the project when it was written. Migration heads, revision counts,
+> test figures and feature lists in it are historical; the head is now `b7d1f4a9c382`
+> (25 revisions) and `docs/STATUS.md` is the current-state document. Nothing
+> here has been rewritten, so that the record of what was true at the time
+> survives.
+
+
 Date: 2026-09-27. Migration head after this phase: `7c4e1a9b52d3`.
 
 The production AI is untouched: same base model, same V4 LoRA adapter, same

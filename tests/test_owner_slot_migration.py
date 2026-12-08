@@ -201,25 +201,48 @@ def _fail_on(fragment):
     Flask-Migrate's env.py uses (the same mechanism tests/test_membership_roles_
     migration.py uses: Alembic loads a revision file without registering it in
     sys.modules, so the migration module itself cannot be patched)."""
+    fired: list[str] = []
+
     def raise_on(conn, cursor, statement, parameters, context, executemany):
         if fragment in statement:
+            fired.append(statement)
             raise RuntimeError(f"simulated failure at: {fragment}")
     sa.event.listen(db.engine, "before_cursor_execute", raise_on)
     try:
-        yield
+        # Yields the list of statements the injection fired on. Flask-Migrate
+        # turns a migration error into ``SystemExit``, which carries only the
+        # exit status -- so the message is gone by the time a test sees it, and
+        # asserting the injection fired has to be done here rather than by
+        # matching on the exception text.
+        yield fired
     finally:
         sa.event.remove(db.engine, "before_cursor_execute", raise_on)
 
 
+#: The membership role CHECK, declared by 9a3e6c1d7b54 (not by S1), named
+#: here because the slot test has to switch off *this* constraint -- the one
+#: on the table it writes to.
+MEMBERSHIP_ROLE_CHECK = "ck_organization_memberships_organization_role"
+
+
 @contextlib.contextmanager
 def _check_not_enforced():
-    """MySQL 8.0.16+: turn the role CHECK off, so what the slot refuses is the
-    slot's own doing. Restored even when the test fails."""
-    _exec(f"ALTER TABLE users ALTER CHECK {MIG.ROLE_CHECK} NOT ENFORCED")
+    """MySQL 8.0.16+: turn the **membership** role CHECK off, so what refuses a
+    collision is the slot's own doing. Restored even when the test fails.
+
+    This used to disable ``ck_users_role`` on ``users`` instead, which is a
+    different constraint on a different table from the one the test writes to
+    (``organization_memberships``). The consequence was worse than a failure:
+    the ``collides=True`` variants passed because the *membership* CHECK
+    rejected them, so a test whose whole purpose is to show the slot works on
+    its own was in fact demonstrating the CHECK. It only came to light the
+    first time this file ran on MySQL, since the SQLite path skips it.
+    """
+    _exec(f"ALTER TABLE organization_memberships ALTER CHECK {MEMBERSHIP_ROLE_CHECK} NOT ENFORCED")
     try:
         yield
     finally:
-        _exec(f"ALTER TABLE users ALTER CHECK {MIG.ROLE_CHECK} ENFORCED")
+        _exec(f"ALTER TABLE organization_memberships ALTER CHECK {MEMBERSHIP_ROLE_CHECK} ENFORCED")
 
 
 def _refused(sql_callable):
@@ -311,7 +334,7 @@ def test_p4_the_refusal_names_the_repair_route_and_never_repairs_anything(scratc
 
 def test_d1_upgrade_adds_the_slot_the_index_and_both_widened_checks(scratch):
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert _version() == S1
     assert _slot_present() == (True, True)
     with db.engine.connect() as conn:
@@ -327,7 +350,7 @@ def test_d2_upgrading_populated_data_changes_no_row(scratch):
     before = _data(tables)
 
     _release()
-    upgrade()
+    upgrade(revision=S1)
 
     assert _version() == S1
     assert _data(tables) == before, "S1 must not change any existing row"
@@ -335,10 +358,15 @@ def test_d2_upgrading_populated_data_changes_no_row(scratch):
 
 def test_the_migration_event_list_matches_the_model_enum(scratch):
     """The revision hard-codes its allow-list (revisions never import app code),
-    so this is what keeps the two from drifting."""
+    so this is what keeps the two from drifting. Since the completion
+    campaign's migration (7d3e1f5a9c20) widened the list again, the chain is
+    checked link by link: S1's list is exactly what that revision starts
+    from, and its list is exactly the model enum."""
     from app.models.audit_log import AuditEvent
 
-    assert set(MIG.EVENTS_AFTER) == {e.value for e in AuditEvent}
+    campaign = importlib.import_module("migrations.versions.7d3e1f5a9c20_add_completion_campaign_audit_events")
+    assert tuple(MIG.EVENTS_AFTER) == tuple(campaign.EVENTS_BEFORE)
+    assert set(campaign.EVENTS_AFTER) == {e.value for e in AuditEvent}
     assert len(set(MIG.EVENTS_AFTER)) == len(MIG.EVENTS_AFTER)
     assert tuple(MIG.EVENTS_BEFORE) + MIG.EVENTS_NEW == MIG.EVENTS_AFTER
 
@@ -352,7 +380,7 @@ def test_n4_the_new_roles_exist_but_nothing_writes_them(scratch):
     assert [r.value for r in Role] == ["admin", "staff", "customer", "owner", "manager"]
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert _scalar("SELECT COUNT(*) FROM users WHERE role IN ('owner', 'manager')") == 0
     assert _scalar("SELECT COUNT(*) FROM organization_memberships WHERE organization_role = 'owner'") == 0
     assert _scalar("SELECT COUNT(*) FROM branch_assignments WHERE branch_role = 'manager'") == 0
@@ -364,7 +392,7 @@ def test_n4_the_new_roles_exist_but_nothing_writes_them(scratch):
 def test_s_a_to_c_one_owner_per_organization_whatever_its_status(scratch):
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     organization = _local_organization_id()
 
     first = _new_user("slot_one")
@@ -385,7 +413,7 @@ def test_s_a_to_c_one_owner_per_organization_whatever_its_status(scratch):
 def test_s_d_non_owner_and_null_rows_never_collide(scratch):
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     organization = _local_organization_id()
 
     for name, role in (("slot_admin_a", "admin"), ("slot_admin_b", "admin"),
@@ -401,7 +429,7 @@ def test_s_e_each_organization_may_have_its_own_owner(scratch):
     organization), but the index must be scoped per organization, not global."""
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     first_org = _local_organization_id()
     _exec("INSERT INTO organizations (public_id, name, created_at) "
           "VALUES ('slot-test-org-public-id-0000000000', 'Second', CURRENT_TIMESTAMP)")
@@ -421,7 +449,7 @@ def test_s_e_each_organization_may_have_its_own_owner(scratch):
 def test_s_f_the_role_check_refuses_every_variant_of_the_canonical_value(scratch, variant):
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     organization = _local_organization_id()
     user = _new_user("slot_variant")
     _refused(lambda: _insert_membership(organization, user, variant))
@@ -437,7 +465,7 @@ def test_i1_i2_the_slot_stands_on_its_own_with_the_check_disabled(scratch, varia
     the slot does and does not catch (D-S1-OWNER-SLOT)."""
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     organization = _local_organization_id()
     canonical = _new_user("slot_canonical")
     _insert_membership(organization, canonical, "owner")
@@ -449,11 +477,21 @@ def test_i1_i2_the_slot_stands_on_its_own_with_the_check_disabled(scratch, varia
         pytest.skip("SQLite cannot disable a CHECK in place; MySQL covers this")
     with context:
         if collides:
-            _refused(lambda: _insert_membership(organization, other, variant))
+            message = _refused(lambda: _insert_membership(organization, other, variant))
+            # The slot, not a CHECK: with the CHECK switched off the only thing
+            # left to refuse this is the unique index on the generated column.
+            assert MIG.SLOT_INDEX in message, message
         else:
             _insert_membership(organization, other, variant)
             assert _scalar("SELECT owner_organization_id FROM organization_memberships "
                            "WHERE user_id = :u", u=other) is None
+            # Remove it before the CHECK is switched back on. MySQL validates
+            # the rows already in the table when a CHECK is re-enabled, and
+            # this row is non-canonical on purpose -- leaving it behind makes
+            # the context manager's own restore fail, which is how this case
+            # first failed on MySQL. Deleting it changes nothing about what
+            # was just asserted: the slot had already ignored the value.
+            _exec("DELETE FROM organization_memberships WHERE user_id = :u", u=other)
 
 
 def test_i2_sqlite_slot_behaviour_without_a_check(scratch):
@@ -482,7 +520,7 @@ def test_d3_downgrade_removes_exactly_what_the_upgrade_added(scratch):
     _at_o3()
     structure_o3 = _structure()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert _structure() != structure_o3
 
     _release()
@@ -500,7 +538,7 @@ def test_d3_downgrade_removes_exactly_what_the_upgrade_added(scratch):
 def test_d3_downgrade_refuses_data_it_cannot_represent(scratch, setup, fragment):
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     organization = _local_organization_id()
 
     if setup == "owner_membership":
@@ -539,11 +577,16 @@ def test_mysql_f1_to_f3_a_partial_failure_reruns_to_a_clean_schema(scratch, frag
     tables = _tables() - {"alembic_version"}
     rows_before = _data(tables)
 
-    with _fail_on(fragment):
-        with pytest.raises(Exception) as exc:
+    # ``SystemExit``, not ``Exception``: Flask-Migrate catches the migration
+    # error and exits, and SystemExit derives from BaseException, so
+    # ``pytest.raises(Exception)`` does not catch it. These tests are
+    # MySQL-only, so that mistake stayed invisible until the suite first ran
+    # on MySQL.
+    with _fail_on(fragment) as fired:
+        with pytest.raises(SystemExit):
             _release()
-            upgrade()
-        assert "simulated failure" in str(exc.value)
+            upgrade(revision=S1)
+        assert fired, "the injected failure never fired, so this proves nothing"
 
     # MySQL commits each DDL statement, so the earlier ones survive; the version
     # is not stamped, because the migration did not finish.
@@ -553,7 +596,7 @@ def test_mysql_f1_to_f3_a_partial_failure_reruns_to_a_clean_schema(scratch, frag
 
     # The rerun completes: each step adds only what is missing.
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert _version() == S1
     assert _slot_present() == (True, True)
     assert _data(tables) == rows_before
@@ -566,7 +609,7 @@ def test_mysql_f1_to_f3_a_partial_failure_reruns_to_a_clean_schema(scratch, frag
     upgrade(revision=O3)
     _seed_every_kind_of_account()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     assert partial == _structure(), "a rerun's schema must equal a clean upgrade's"
 
 
@@ -574,11 +617,11 @@ def test_mysql_f1_to_f3_a_partial_failure_reruns_to_a_clean_schema(scratch, frag
 def test_mysql_f4_a_second_run_after_success_changes_nothing(scratch):
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     structure, rows = _structure(), _snapshot(_tables() - {"alembic_version"})
 
     _release()
-    upgrade()          # already at head: Alembic runs nothing
+    upgrade(revision=S1)          # already at head: Alembic runs nothing
 
     assert _version() == S1
     assert _structure() == structure
@@ -588,12 +631,13 @@ def test_mysql_f4_a_second_run_after_success_changes_nothing(scratch):
 @mysql_only
 def test_mysql_no_object_is_duplicated_after_a_rerun(scratch):
     _at_o3()
-    with _fail_on(f"CREATE UNIQUE INDEX {MIG.SLOT_INDEX}"):
-        with pytest.raises(Exception):
+    with _fail_on(f"CREATE UNIQUE INDEX {MIG.SLOT_INDEX}") as fired:
+        with pytest.raises(SystemExit):          # see the note in F-1..F-3 above
             _release()
-            upgrade()
+            upgrade(revision=S1)
+        assert fired, "the injected failure never fired, so this proves nothing"
     _release()
-    upgrade()
+    upgrade(revision=S1)
 
     assert _scalar("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
                    "AND TABLE_NAME = 'organization_memberships' AND COLUMN_NAME = :c",
@@ -614,7 +658,7 @@ def test_mysql_the_role_check_is_byte_exact_after_the_upgrade(scratch):
     the property the CAST(... AS BINARY) form exists for."""
     _at_o3()
     _release()
-    upgrade()
+    upgrade(revision=S1)
     for variant in ("Admin", "ADMIN", "ádmin", "admin ", "Owner", "OWNER", "owner "):
         _refused(lambda v=variant: _exec(
             "INSERT INTO users (username, email, password_hash, role, is_active, session_version, "
@@ -763,7 +807,7 @@ def _upgrade_fails_at(fragment, capfd=None):
     with _fail_on(fragment):
         with pytest.raises(SystemExit):
             _release()
-            upgrade()
+            upgrade(revision=S1)
     if capfd is not None:
         assert f"simulated failure at: {fragment}" in capfd.readouterr().err
 
@@ -795,7 +839,7 @@ def test_fk1_populated_upgrade_with_enforcement_on_keeps_every_row(scratch):
 
     with _foreign_keys_enforced() as returned:
         assert _pragma("PRAGMA foreign_keys") == 1
-        upgrade()
+        upgrade(revision=S1)
 
         assert _version() == S1
         # Every row of every table, exactly as it was.
@@ -843,7 +887,7 @@ def test_fk2_no_schema_object_is_lost_and_an_orphan_is_still_refused(scratch):
     names_before, (fks, indexes, uniques, checks) = _shape()
 
     with _foreign_keys_enforced():
-        upgrade()
+        upgrade(revision=S1)
         names_after, (fks_after, indexes_after, uniques_after, checks_after) = _shape()
 
     assert names_after == names_before
@@ -878,7 +922,7 @@ def test_fk3_set_null_and_cascade_children_are_never_fired(scratch, action):
     assert before, "the child row the rebuild would destroy must exist"
 
     with _foreign_keys_enforced():
-        upgrade()
+        upgrade(revision=S1)
         assert _version() == S1
         assert _rows(read) == before, "the rebuild fired an ON DELETE action"
         assert _fk_check() == []
@@ -895,7 +939,7 @@ def test_fk4_a_fresh_connection_upgrades_without_relying_on_pool_state(scratch):
 
     with _fresh_connection():
         assert _pragma("PRAGMA foreign_keys") == 1, "a new connection must enforce foreign keys"
-        upgrade()
+        upgrade(revision=S1)
 
         assert _version() == S1
         assert _data(tables) == before
@@ -959,7 +1003,7 @@ def test_fk6_a_rerun_after_a_failure_completes(scratch, fragment):
     with _foreign_keys_enforced():
         _upgrade_fails_at(fragment)
         _release()
-        upgrade()                                   # the rerun
+        upgrade(revision=S1)                                   # the rerun
 
         assert _version() == S1
         assert _slot_present() == (True, True)
@@ -980,7 +1024,7 @@ def test_fk7_a_reruns_schema_equals_a_clean_upgrades(scratch, tmp_path):
     with _foreign_keys_enforced():
         _upgrade_fails_at("DROP TABLE users")
         _release()
-        upgrade()
+        upgrade(revision=S1)
         after_rerun = _structure()
         _release()
     db.engine.dispose()
@@ -990,7 +1034,7 @@ def test_fk7_a_reruns_schema_equals_a_clean_upgrades(scratch, tmp_path):
         try:
             _at_o3()
             _release()
-            upgrade()
+            upgrade(revision=S1)
             assert _structure() == after_rerun, "a rerun's schema must equal a clean upgrade's"
         finally:
             db.session.remove()
@@ -1058,7 +1102,7 @@ def test_fk9_populated_upgrade_downgrade_upgrade_with_enforcement_on(scratch):
     children_o3 = _child_rows()
 
     with _foreign_keys_enforced() as returned:
-        upgrade()
+        upgrade(revision=S1)
         assert (_version(), _slot_present()) == (S1, (True, True))
         structure_s1 = _structure()
         assert structure_s1 != structure_o3
@@ -1073,7 +1117,7 @@ def test_fk9_populated_upgrade_downgrade_upgrade_with_enforcement_on(scratch):
         assert _fk_check() == []
 
         _release()
-        upgrade()
+        upgrade(revision=S1)
         assert (_version(), _slot_present()) == (S1, (True, True))
         assert _structure() == structure_s1
         assert _data(tables) == data_o3 and _child_rows() == children_o3

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{#- ADMIN-005: one account's whole picture.
+
+    Read-only by design. The actions that change an account (deactivate,
+    reset, change role) live on the accounts list, each behind its own POST
+    route and its own target rules (AUTH-009), so this page cannot become a
+    side door to acting on a colleague.
+
+    The lists are the newest 20 of each; the figures above them are
+    computed over every row in SQL, so a short list never means a wrong
+    total.
+-#}
+{% block title %}{{ account.username }} &mdash; TAVORA Admin{% endblock %}
+
+{% block content %}
+<div class="qj-page-header">
+  <div>
+    <div class="qj-eyebrow"><a href="{{ url_for('admin_accounts.account_list') }}">Accounts</a></div>
+    <h1>{{ account.username }}</h1>
+    <p class="text-secondary mb-0">
+      {{ account.email }} &middot; {{ account.role.value | capitalize }}
+      {% if not account.is_active %}&middot; <span class="text-danger">Deactivated</span>{% endif %}
+      {% if invited %}&middot; Invited, not yet signed in{% endif %}
+      {% if account.role.value == "staff" and not account.staff_approved %}&middot; <span class="text-warning">Awaiting approval</span>{% endif %}
+      &middot; joined {{ account.created_at.strftime("%d %b %Y") }}
+    </p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap qj-kpi-row">
+    <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-receipt"></i></span>
+      <div class="qj-kpi__label">Orders</div><div class="qj-kpi__value">{{ history.order_count }}</div></div>
+    <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-wallet2"></i></span>
+      <div class="qj-kpi__label">Lifetime spend</div><div class="qj-kpi__value qj-price">{{ history.lifetime_spend | money }}</div></div>
+    <div class="qj-kpi {{ 'qj-kpi--warn' if history.outstanding > 0 }}"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-exclamation-circle"></i></span>
+      <div class="qj-kpi__label">Outstanding</div><div class="qj-kpi__value qj-price">{{ history.outstanding | money }}</div></div>
+    <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-calendar-check"></i></span>
+      <div class="qj-kpi__label">Bookings</div><div class="qj-kpi__value">{{ history.reservation_count }}</div></div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <strong>Orders</strong>
+        <span class="text-secondary small">{% if history.order_count > history.orders | length %}newest {{ history.orders | length }} of {{ history.order_count }}{% else %}{{ history.order_count }} in total{% endif %}</span>
+      </div>
+      {% if history.orders %}
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead><tr><th>Order</th><th>Placed</th><th>Status</th><th class="text-end">Total</th><th class="text-end">Settled</th></tr></thead>
+            <tbody>
+              {% for order in history.orders %}
+                <tr>
+                  <td><a href="{{ url_for('staff_orders.order_detail', order_id=order.id) }}">#{{ order.id }}</a></td>
+                  <td class="text-secondary small">{{ order.created_at.strftime("%d %b %Y, %H:%M") }}</td>
+                  <td>{{ order.status.value | replace("_", " ") | capitalize }}</td>
+                  <td class="text-end qj-price">{{ order.total | money }}</td>
+                  <td class="text-end qj-price">{{ order.amount_settled | money }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="card-body text-secondary">No orders.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <div class="card-header"><strong>Payments &amp; refunds</strong></div>
+      {% if history.payments %}
+        <ul class="list-group list-group-flush">
+          {% for entry in history.payments %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <span>
+                {{ entry.entry_type.value | capitalize }}{% if entry.method %} &middot; {{ entry.method.value | capitalize }}{% endif %}
+                <div class="text-secondary small">order #{{ entry.order_id }} &middot; {{ entry.created_at.strftime("%d %b %Y, %H:%M") }}</div>
+              </span>
+              <span class="qj-price">{{ entry.amount | money }}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="card-body text-secondary">Nothing recorded.</div>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>Reservations</strong></div>
+      {% if history.reservations %}
+        <ul class="list-group list-group-flush">
+          {% for booking in history.reservations %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <span>
+                {{ booking.reservation_date.strftime("%d %b %Y") }} at {{ booking.reservation_time.strftime("%H:%M") }}
+                <div class="text-secondary small">
+                  {{ booking.guest_count }} guest{{ "s" if booking.guest_count != 1 }}
+                  {% if booking.table %}&middot; {{ booking.table.name }}{% endif %}
+                </div>
+              </span>
+              <span class="badge text-bg-light">{{ booking.status.value | replace("_", " ") | capitalize }}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="card-body text-secondary">No bookings.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

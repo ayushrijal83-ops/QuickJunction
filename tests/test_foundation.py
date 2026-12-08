@@ -80,8 +80,11 @@ def test_database_configuration_loads(app: Flask) -> None:
         # M4 one-time account codes; M5 the restaurant profile and menu
         # translations; M7.5.1 the payment ledger; O1 the local
         # organization/branch/installation identity; O2 organization
-        # membership and branch assignment.
+        # membership and branch assignment; DC8 the local AI usage record;
+        # DC10 the configurable reservation slots.
         assert set(db.metadata.tables) == {
+            "ai_usage_events",
+            "reservation_settings",
             "account_tokens",
             "organizations",
             "branches",

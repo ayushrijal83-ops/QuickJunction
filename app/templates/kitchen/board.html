@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% from "partials/_dashboard.html" import kpi %}
-{% block title %}Kitchen &mdash; Quick Junction Staff{% endblock %}
+
 {# A wall screen: refresh every 30 s. Pure HTML; the page works without it. #}
 {% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{# KITCHEN-004: the count rides in the tab title too, so the alert is
+   visible when the board is not the foreground window. #}
+{% block title %}{% if waiting %}({{ waiting }}) {% endif %}Kitchen &mdash; TAVORA Staff{% endblock %}
 {% block ops_context %}Kitchen display &middot; refreshes every 30 s{% endblock %}
 
 {% block content %}
@@ -11,6 +14,21 @@
 {% set action_labels = {"confirmed": "Confirm", "preparing": "Start preparing", "ready": "Mark ready"} %}
 {% set active = namespace(n=0) %}
 {% for status in column_order %}{% set active.n = active.n + columns[status] | length %}{% endfor %}
+
+{# KITCHEN-004: new orders are *announced*, not merely listed in a column
+   a busy cook may not be looking at. Server-rendered, so it works with no
+   JavaScript and on a display with no sound hardware; the form of any
+   audible or hardware alert is D-KIT-02, which is undecided, so nothing
+   here assumes a speaker, a bell or a device. app/static/js/kitchen.js adds
+   a brief flash when the count rises between refreshes, as an enhancement
+   only. #}
+{% if waiting %}
+  <div class="qj-kitchen-alert" role="status" data-new-count="{{ waiting }}">
+    <i class="bi bi-bell-fill" aria-hidden="true"></i>
+    <strong>{{ waiting }} new order{{ "s" if waiting != 1 }}</strong>
+    waiting to be confirmed{% if oldest_wait is not none %} &middot; oldest {{ oldest_wait }} min{% endif %}.
+  </div>
+{% endif %}
 
 <div class="qj-page-header">
   <div>
@@ -49,14 +67,30 @@
               {% if order.preparing_at and status.value == "preparing" %} &middot; cooking {{ minutes(now - order.preparing_at) }} min{% endif %}
               {% if order.ready_at and status.value == "ready" %} &middot; ready {{ minutes(now - order.ready_at) }} min{% endif %}
             </div>
+            {# POS-005: this ticket's lines were edited after it was placed,
+               and the kitchen may already have started it. Shown first,
+               because it changes what the cook should do next. #}
+            {% if order.items_changed_at %}
+              <p class="qj-kot__note qj-kot__note--changed mb-1"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i><strong>Items changed</strong> at {{ order.items_changed_at.strftime("%H:%M") }} &mdash; re-check this ticket.</p>
+            {% endif %}
+            {# KITCHEN-005 / POS-006: the order's note, prominent, before the
+               items -- an allergy must not be read after the dish is cooked. #}
+            {% if order.notes %}
+              <p class="qj-kot__note mb-1"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>{{ order.notes }}</p>
+            {% endif %}
             <ul class="qj-kot__items">
-              {% for item in order.items %}<li><strong>{{ item.quantity }} &times;</strong> <span>{{ item.item_name_snapshot }}</span></li>{% endfor %}
+              {% for item in order.items %}
+                <li>
+                  <strong>{{ item.quantity }} &times;</strong> <span>{{ item.item_name_snapshot }}</span>
+                  {% if item.notes %}<span class="qj-kot__item-note d-block"><i class="bi bi-chat-left-text me-1" aria-hidden="true"></i>{{ item.notes }}</span>{% endif %}
+                </li>
+              {% endfor %}
             </ul>
             {% set nxt = next_status.get(status) %}
             {% if nxt %}
               {# Posts to the existing status route: CSRF, allow-list and atomic transition all apply. #}
               <form method="post" action="{{ url_for('staff_orders.order_status_update', order_id=order.id) }}">
-                {{ form.csrf_token }}
+                {{ form.csrf_token(id=False) if form.csrf_token }}
                 <input type="hidden" name="status" value="{{ nxt.value }}">
                 <input type="hidden" name="return_to" value="kitchen">
                 <button class="btn {{ 'btn-success' if nxt.value == 'ready' else 'btn-primary' }} w-100 fw-bold text-uppercase" type="submit" data-submit-once>{{ action_labels[nxt.value] }}</button>
@@ -73,3 +107,7 @@
   {% endfor %}
 </div>
 {% endblock %}
+
+{# KITCHEN-004: the flash-on-increase enhancement. The alert above is
+   server-rendered and complete without it. #}
+{% block scripts %}<script src="{{ url_for('static', filename='js/kitchen.js') }}" defer></script>{% endblock %}

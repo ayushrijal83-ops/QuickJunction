@@ -1,5 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Order queue &mdash; Quick Junction Staff{% endblock %}
+{% block title %}Order queue &mdash; TAVORA Staff{% endblock %}
+
+{# POS-011: the queue refreshes itself so a till left open follows the
+   floor. The same lightweight mechanism the kitchen board and the customer
+   order page use (D-UX-02): no new infrastructure, works with no
+   JavaScript. Only while looking at live work -- a filtered history page
+   does not need to poll. #}
+{% block head %}{% if page.filters.status == "active" %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
 
 {% block ops_context %}Service &middot; order queue{% endblock %}
 
@@ -8,13 +15,42 @@
   <div>
     <div class="qj-eyebrow">Service</div>
     <h1>Order queue</h1>
-    <p class="text-secondary mb-0">All orders, newest first.</p>
+    <p class="text-secondary mb-0">
+      {% if page.filters.status == "active" %}Orders still on the floor, newest first.
+      {% elif page.filters.status == "unpaid" %}Completed orders that still owe money.
+      {% elif page.filters.status == "all" %}All orders, newest first.
+      {% else %}{{ page.filters.status | replace("_", " ") | capitalize }} orders, newest first.{% endif %}
+    </p>
   </div>
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-success" href="{{ url_for('staff_orders.order_new') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>New order</a>
     <a class="btn btn-primary" href="{{ url_for('kitchen.board') }}"><i class="bi bi-fire me-1" aria-hidden="true"></i>Kitchen display</a>
   </div>
 </div>
+
+{# POS-014: filters and a pager, so every order is reachable -- the queue
+   used to render every order ever placed and nothing else. #}
+<form class="qj-toolbar qj-panel" method="get" action="{{ url_for('staff_orders.order_list') }}" role="search">
+  <div class="qj-search">
+    <i class="bi bi-search" aria-hidden="true"></i>
+    <label class="visually-hidden" for="order-search">Find an order by number</label>
+    <input class="form-control" type="search" id="order-search" name="q" value="{{ page.filters.q or '' }}"
+           placeholder="Order number, e.g. 142" autocomplete="off">
+  </div>
+  <label class="visually-hidden" for="queue-status">Show</label>
+  <select class="form-select w-auto" id="queue-status" name="status">
+    {% for name in queue_filters %}
+      <option value="{{ name }}"{% if page.filters.status == name %} selected{% endif %}>{{ name | capitalize }}</option>
+    {% endfor %}
+    {% for status in all_statuses %}
+      <option value="{{ status.value }}"{% if page.filters.status == status.value %} selected{% endif %}>{{ status.value | replace("_", " ") | capitalize }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-primary" type="submit">Filter</button>
+  {% if page.filters.q or page.filters.status != "active" %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('staff_orders.order_list') }}">Reset</a>
+  {% endif %}
+</form>
 
 {% if orders %}
   <div class="card">
@@ -44,7 +80,7 @@
               <td class="text-secondary">{{ order.created_at.strftime("%d %b %Y, %H:%M") }}</td>
               <td>{{ order.source.value.replace("_", "-") | capitalize }}{% if order.table %} &middot; {{ order.table.name }}{% endif %}</td>
               <td>{% with status = order.status %}{% include "partials/_status_badge.html" %}{% endwith %}</td>
-              <td class="text-center">{{ order.items | length }}</td>
+              <td class="text-center">{{ order.items | length }}{% if order.notes %} <i class="bi bi-chat-left-text text-warning" title="Has a note" aria-label="Has a note"></i>{% endif %}</td>
               <td class="text-end qj-price">{{ order.total | money }}</td>
               <td>{% include "partials/_payment_badge.html" %}{% if order.payment %} <span class="small text-secondary">{{ order.payment.method.value }}</span>{% endif %}</td>
               <td class="text-end">
@@ -57,11 +93,28 @@
       </table>
     </div>
   </div>
+
+  <nav class="d-flex align-items-center justify-content-between mt-3" aria-label="Order queue pages">
+    <span class="small text-secondary">Showing {{ page.first_index }}&ndash;{{ page.last_index }}</span>
+    <div class="btn-group">
+      <a class="btn btn-sm btn-outline-secondary{{ ' disabled' if not page.has_previous }}"
+         href="{{ url_for('staff_orders.order_list', page=page.page - 1, **page.filters) }}"
+         {% if not page.has_previous %}aria-disabled="true" tabindex="-1"{% endif %}>Previous</a>
+      <a class="btn btn-sm btn-outline-secondary{{ ' disabled' if not page.has_next }}"
+         href="{{ url_for('staff_orders.order_list', page=page.page + 1, **page.filters) }}"
+         {% if not page.has_next %}aria-disabled="true" tabindex="-1"{% endif %}>Next</a>
+    </div>
+  </nav>
 {% else %}
   <div class="qj-empty">
     <div class="qj-empty__icon" aria-hidden="true"><i class="bi bi-receipt"></i></div>
-    <h2 class="h5">No orders yet</h2>
-    <p class="mb-0">Orders placed by customers or entered by staff will appear here.</p>
+    {% if page.filters.q or page.filters.status != "active" %}
+      <h2 class="h5">No orders match</h2>
+      <p class="mb-0">Nothing matches that filter. <a href="{{ url_for('staff_orders.order_list') }}">Show the floor</a>.</p>
+    {% else %}
+      <h2 class="h5">Nothing on the floor</h2>
+      <p class="mb-0">Orders placed by customers or entered by staff appear here while they are active.</p>
+    {% endif %}
   </div>
 {% endif %}
 {% endblock %}

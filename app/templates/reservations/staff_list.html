@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Reservations &mdash; Quick Junction Staff{% endblock %}
+{% block title %}Reservations &mdash; TAVORA Staff{% endblock %}
 
 {% block content %}
 <div class="mb-3">
@@ -29,7 +29,7 @@
                 <div class="d-flex gap-1 justify-content-end">
                   {% for next in transitions[r.status] | sort(attribute="value") %}
                     <form method="post" action="{{ url_for('reservations.staff_set_status', reservation_id=r.id) }}">
-                      {{ form.csrf_token }}
+                      {{ form.csrf_token(id=False) if form.csrf_token }}
                       <input type="hidden" name="status" value="{{ next.value }}">
                       <button class="btn btn-sm {{ 'btn-outline-danger' if next.value == 'cancelled' else 'btn-outline-secondary' }}" type="submit">{{ next.value.replace("_", " ") | capitalize }}</button>
                     </form>

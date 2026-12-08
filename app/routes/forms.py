@@ -26,7 +26,7 @@ from wtforms import (
 from wtforms.validators import DataRequired, Email, InputRequired, Length, NumberRange, Optional, Regexp
 
 from app.models.category import SORT_ORDER_MAX
-from app.models.enums import Cuisine, DietaryType, Locale, SpiceLevel
+from app.models.enums import Cuisine, DietaryType, Locale, ReceiptPaperWidth, SpiceLevel
 from app.models.restaurant_profile import ADDRESS_MAX, EMAIL_MAX, NAME_MAX, PHONE_MAX, TAGLINE_MAX
 from app.services.cart import MAX_QUANTITY_PER_ITEM, MIN_QUANTITY
 from app.services.menu import MAX_PRICE, MIN_PRICE
@@ -231,6 +231,12 @@ class RestaurantProfileForm(FlaskForm):
     email = StringField("Email", validators=[Optional(), Length(max=EMAIL_MAX), Email()])
     default_locale = SelectField("Default menu language", choices=[(Locale.EN.value, "English"), (Locale.NE.value, "नेपाली")],
                                  coerce=_enum_coerce, validators=[DataRequired()])
+    # D-POS-02. The till's paper roll, not a preference: it decides the page
+    # box the bill is printed into (app/services/receipt.py).
+    receipt_paper_width = SelectField(
+        "Receipt paper width",
+        choices=[(ReceiptPaperWidth.MM58.value, "58 mm roll"), (ReceiptPaperWidth.MM80.value, "80 mm roll")],
+        coerce=_enum_coerce, validators=[DataRequired()])
     submit = SubmitField("Save restaurant profile")
 
 
@@ -267,6 +273,55 @@ class RefundForm(FlaskForm):
     amount = StringField("Refund amount", validators=[DataRequired(), Length(max=12)])
     reason = StringField("Reason", validators=[DataRequired(), Length(max=255)])
     submit = SubmitField("Refund")
+
+
+class ProfileForm(FlaskForm):
+    """CUST-003: a customer's own username and email. **No role field** --
+    the role is never editable and never read from a request; the service
+    changes the signed-in account only. The display language stays a session
+    preference (UX-009's per-account option is undecided)."""
+
+    username = StringField("Username", validators=[DataRequired(), Length(min=3, max=32)])
+    email = StringField("Email", validators=[DataRequired(), Email(), Length(max=255)])
+    submit = SubmitField("Save changes")
+
+
+class OrderNotesForm(FlaskForm):
+    """POS-006: one free-text note, for an order or for a line. Empty clears
+    it. Length is bounded here, in the service and by the column."""
+
+    notes = TextAreaField("Notes", validators=[Optional(), Length(max=500)])
+    submit = SubmitField("Save note")
+
+
+class OrderItemForm(FlaskForm):
+    """POS-005: add a line to an open order. The item comes from the menu
+    list the page rendered; the service re-resolves it against the live menu
+    and re-prices from there, so nothing posted here sets a price."""
+
+    menu_item_id = IntegerField("Item", validators=[InputRequired()])
+    quantity = IntegerField("Quantity", validators=[InputRequired(), NumberRange(min=1, max=20)])
+    notes = StringField("Note", validators=[Optional(), Length(max=255)])
+    submit = SubmitField("Add")
+
+
+class OrderItemQuantityForm(FlaskForm):
+    """POS-005: change one line's quantity."""
+
+    quantity = IntegerField("Quantity", validators=[InputRequired(), NumberRange(min=1, max=20)])
+    submit = SubmitField("Update")
+
+
+class LedgerCorrectionForm(FlaskForm):
+    """FIN-004: a correction or a standalone adjustment. The amount is
+    **signed** (either direction) and the reason is mandatory, as the
+    service requires; which payment a correction applies to is the route's
+    URL path, never a form field. The service re-validates and bounds both,
+    so nothing here is trusted."""
+
+    amount = StringField("Amount", validators=[DataRequired(), Length(max=12)])
+    reason = StringField("Reason", validators=[DataRequired(), Length(max=255)])
+    submit = SubmitField("Record")
 
 
 class ReservationForm(FlaskForm):
@@ -319,3 +374,25 @@ class OrderStatusForm(FlaskForm):
     status = StringField(validators=[DataRequired(), Length(max=16)])
     reason = StringField(validators=[Optional(), Length(max=255)])  # only used when cancelling
     submit = SubmitField("Update status")
+
+class ReservationSettingsForm(FlaskForm):
+    """UX-006. The bounds here mirror the service and the database CHECK
+    constraints; this layer exists so an administrator sees a field-level
+    message instead of a flash, not as the enforcement."""
+
+    first_slot_hour = IntegerField("First sitting (hour)", validators=[
+        InputRequired(message="Enter the hour of the first sitting."),
+        NumberRange(min=0, max=23, message="The first sitting must be between 0 and 23."),
+    ])
+    last_slot_hour = IntegerField("Last sitting (hour)", validators=[
+        InputRequired(message="Enter the hour of the last sitting."),
+        NumberRange(min=0, max=23, message="The last sitting must be between 0 and 23."),
+    ])
+    slot_length_hours = IntegerField("Hours per sitting", validators=[
+        InputRequired(message="Enter the length of a sitting."),
+        NumberRange(min=1, max=12, message="A sitting must be between 1 and 12 hours."),
+    ])
+    max_days_ahead = IntegerField("Bookings open this many days ahead", validators=[
+        InputRequired(message="Enter the booking horizon."),
+        NumberRange(min=1, max=365, message="The horizon must be between 1 and 365 days."),
+    ])

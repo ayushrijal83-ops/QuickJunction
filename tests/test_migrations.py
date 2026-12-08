@@ -142,3 +142,61 @@ def test_downgrade_and_reupgrade_are_reversible(tmp_path):
         assert _schema_snapshot(db.engine) == after_first
         db.session.remove()
         db.engine.dispose()
+
+
+def test_the_migration_chain_raises_no_deprecation_warning(tmp_path, recwarn):
+    """Known issue #13, closed in DC17.
+
+    `migrations/env.py` came from the Flask-Migrate template, which tries
+    the legacy `db.get_engine()` first and falls back to `db.engine`. On
+    Flask-SQLAlchemy 3.1 that takes the deprecated path on **every**
+    migration:
+
+        DeprecationWarning: 'get_engine' is deprecated and will be removed
+        in Flask-SQLAlchemy 3.2.
+
+    Nothing broke -- 3.2 removes the method, which raises AttributeError,
+    which the fallback caught -- but a deprecation that fires on every run
+    is noise that hides the next one. The order is now modern-first.
+
+    This asserts the behaviour rather than the source, so it will also fail
+    if some future dependency reintroduces a deprecation into the chain.
+    """
+    import warnings
+
+    application = _migrated_app(tmp_path, "deprecation.db")
+    with application.app_context():
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            upgrade()
+        db.session.remove()
+        db.engine.dispose()
+
+    offenders = [
+        f"{w.category.__name__}: {w.message}"
+        for w in caught
+        if issubclass(w.category, DeprecationWarning)
+        and "get_engine" in str(w.message)
+    ]
+    assert offenders == [], (
+        "the migration chain is taking a deprecated Flask-SQLAlchemy path: "
+        f"{offenders}"
+    )
+
+
+def test_env_py_prefers_the_modern_engine_attribute():
+    """The guard above runs the chain; this one states the intent, so a
+    revert of the ordering is obvious in the diff rather than only in a
+    warning count.
+    """
+    from pathlib import Path
+
+    env = (Path(__file__).resolve().parents[1] / "migrations" / "env.py").read_text(
+        encoding="utf-8"
+    )
+    modern = env.index("return db.engine")
+    legacy = env.index("return db.get_engine()")
+    assert modern < legacy, (
+        "migrations/env.py must try db.engine before the deprecated "
+        "db.get_engine(); the Flask-Migrate template has them the other way round"
+    )

@@ -18,6 +18,10 @@ from app.routes.admin_views import admin_views_bp
 from app.routes.auth import auth_bp
 from app.routes.cart import cart_bp
 from app.routes.health import health_bp
+from app.routes.ai import ai_bp
+from app.routes.branding import branding_bp
+from app.routes.readiness import readiness_bp
+from app.routes.organization import organization_bp
 from app.routes.inventory import inventory_bp
 from app.routes.kitchen import kitchen_bp
 from app.routes.main import main_bp
@@ -48,6 +52,10 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(staff_menu_bp)
     app.register_blueprint(preferences_bp)
     app.register_blueprint(tables_bp)
+    app.register_blueprint(ai_bp)
+    app.register_blueprint(branding_bp)
+    app.register_blueprint(readiness_bp)
+    app.register_blueprint(organization_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(kitchen_bp)
     app.register_blueprint(reports_bp)

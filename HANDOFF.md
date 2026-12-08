@@ -1,4 +1,7 @@
-# Quick Junction — Developer Handoff
+# Quick Junction — Developer Handoff
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
 
 Everything needed to get Quick Junction running on a new machine. For the
 reasoning behind any of it, see [`README.md`](README.md) and [`docs/`](docs/).
@@ -256,7 +259,7 @@ design.
 
 **"Table doesn't exist" / schema errors**
 Migrations have not been applied. Run `flask --app run.py db upgrade`. Confirm
-with `flask --app run.py db current`; the head is `7c4e1a9b52d3`.
+with `flask --app run.py db current`; the head is `c3a9e5d17f64`.
 
 **Model loading failure**
 Verify both paths: the base model *and* the v4 adapter. If `LLM_MODEL_PATH` or

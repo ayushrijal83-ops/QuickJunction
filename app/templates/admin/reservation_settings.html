@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{#- UX-006: when this restaurant takes bookings, and how far ahead.
+
+    The page's job beyond the four fields is to make the *consequences*
+    visible. Narrowing the hours does not cancel anything, and an
+    administrator who is not told that will reasonably assume it might
+    have, so the page says so plainly and lists any future booking whose
+    sitting is no longer offered.
+-#}
+{% block title %}Booking times &mdash; TAVORA Admin{% endblock %}
+
+{% block content %}
+<div class="qj-page-header">
+  <div>
+    <div class="qj-eyebrow"><a href="{{ url_for('admin_settings.pricing') }}">Settings</a></div>
+    <h1>Booking times</h1>
+    <p class="text-secondary mb-0">
+      The sittings customers can book, and how far ahead the calendar opens.
+    </p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header"><strong>Sittings</strong></div>
+      <div class="card-body">
+        <form method="post" novalidate>
+          {{ form.hidden_tag() }}
+          <div class="row g-3">
+            <div class="col-sm-6">
+              <label class="form-label" for="first_slot_hour">{{ form.first_slot_hour.label.text }}</label>
+              {{ form.first_slot_hour(class="form-control", id="first_slot_hour",
+                                      type="number", min="0", max="23") }}
+              {% for error in form.first_slot_hour.errors %}
+                <div class="text-danger small">{{ error }}</div>
+              {% endfor %}
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label" for="last_slot_hour">{{ form.last_slot_hour.label.text }}</label>
+              {{ form.last_slot_hour(class="form-control", id="last_slot_hour",
+                                     type="number", min="0", max="23") }}
+              {% for error in form.last_slot_hour.errors %}
+                <div class="text-danger small">{{ error }}</div>
+              {% endfor %}
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label" for="slot_length_hours">{{ form.slot_length_hours.label.text }}</label>
+              {{ form.slot_length_hours(class="form-control", id="slot_length_hours",
+                                        type="number", min="1", max="12") }}
+              {% for error in form.slot_length_hours.errors %}
+                <div class="text-danger small">{{ error }}</div>
+              {% endfor %}
+              <div class="form-text">How long a table is held for one booking.</div>
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label" for="max_days_ahead">{{ form.max_days_ahead.label.text }}</label>
+              {{ form.max_days_ahead(class="form-control", id="max_days_ahead",
+                                     type="number", min="1", max="365") }}
+              {% for error in form.max_days_ahead.errors %}
+                <div class="text-danger small">{{ error }}</div>
+              {% endfor %}
+            </div>
+          </div>
+          <button class="btn btn-primary mt-3" type="submit">Save booking times</button>
+        </form>
+      </div>
+      <div class="card-footer text-secondary small">
+        Sittings run from the first to the last at the interval you set, so two bookings
+        can never overlap on the same table.
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header"><strong>Customers will be offered</strong></div>
+      <div class="card-body">
+        {% if settings.slot_starts %}
+          <div class="d-flex gap-2 flex-wrap">
+            {% for slot in settings.slot_starts %}
+              <span class="badge text-bg-light border fs-6">{{ slot.strftime("%H:%M") }}</span>
+            {% endfor %}
+          </div>
+          <p class="text-secondary small mb-0 mt-3">
+            {{ settings.slot_starts | length }} sitting{{ "s" if settings.slot_starts | length != 1 }} a day,
+            each {{ settings.slot_length_hours }} hour{{ "s" if settings.slot_length_hours != 1 }} long,
+            bookable up to {{ settings.max_days_ahead }} day{{ "s" if settings.max_days_ahead != 1 }} ahead.
+          </p>
+        {% else %}
+          <p class="text-secondary mb-0">No sittings are offered with these numbers.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    {# The consequence, stated rather than left to be discovered. #}
+    {% if upcoming %}
+      <div class="alert alert-warning mt-3" role="status">
+        <strong>{{ upcoming | length }} booking{{ "s" if upcoming | length != 1 }}
+        already taken at a time you no longer offer.</strong>
+        <p class="small mb-2 mt-1">
+          These are still valid and still appear on the reservations board.
+          Nothing has been cancelled. Somebody may want to telephone the guest.
+        </p>
+        <ul class="small mb-0">
+          {% for booking in upcoming %}
+            <li>
+              {{ booking.reservation_date.strftime("%d %b %Y") }}
+              at {{ booking.reservation_time.strftime("%H:%M") }}
+              &middot; {{ booking.guest_count }} guest{{ "s" if booking.guest_count != 1 }}
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    <p class="text-secondary small mt-3 mb-0">
+      Changing these times never alters a booking that has already been taken. The new
+      times apply to bookings made from now on.
+    </p>
+  </div>
+</div>
+{% endblock %}

@@ -35,9 +35,11 @@ from app.models.pricing_settings import (
     MAX_TAX_RATE,
     PricingSettings,
 )
-from app.models.user import Role, User
+from app.models.user import User
+from app.services.access import authorize
 from app.services.audit import commit_with
 from app.services.errors import ValidationError
+from app.utils.permissions import Permission
 
 _CENTS = Decimal("0.01")
 _HUNDRED = Decimal("100")
@@ -78,8 +80,11 @@ def current_settings() -> tuple[Decimal, Decimal]:
 
 
 def update_settings(raw_tax_rate, raw_staff_max, actor: User, *, audit=None) -> dict:
-    """ADMIN only (enforced by the route). Returns {"from": ..., "to": ...};
-    ``audit(change)`` adds the audit row in the same transaction."""
+    """Requires ``settings.pricing.manage`` (Owner, Admin) -- checked here as
+    well as at the route (AUTH-009; O3.1 gap: the service took any actor).
+    Returns {"from": ..., "to": ...}; ``audit(change)`` adds the audit row
+    in the same transaction."""
+    authorize(actor, Permission.SETTINGS_PRICING_MANAGE)
     tax = _decimal(raw_tax_rate, "tax_rate").quantize(_CENTS)
     cap = _decimal(raw_staff_max, "staff_max_discount").quantize(_CENTS)
     if not Decimal("0") <= tax <= MAX_TAX_RATE:
@@ -122,11 +127,27 @@ def preview(subtotal: Decimal) -> tuple[Decimal, Decimal, Decimal]:
 # --- discounts --------------------------------------------------------------------
 
 
+def discount_cap_for(context) -> Decimal:
+    """The most ``context`` may discount, in percent of the subtotal.
+
+    AUTH-013 (R5, D-AUTH-03): the cap comes from the **resolved membership
+    role**, never ``users.role``. Organization roles (Owner, Admin) may
+    discount up to 100 %; every branch role -- Branch Staff and, by R5,
+    Branch Manager -- is held to the staff cap in ``pricing_settings``.
+    A context with no membership role holds ``discounts.apply`` nowhere, so
+    it never reaches this function; it is answered with the staff cap anyway
+    (the narrower bound) rather than raising."""
+    if context.organization_role is not None:
+        return _HUNDRED
+    return current_settings()[1]
+
+
 def apply_discount(order: Order, raw_type, raw_value, reason: str | None, actor: User, *, audit=None) -> Order:
     """Set (or, with value 0, remove) the discount on an unpaid order and
     re-price it with the order's own snapshotted tax rate."""
-    if actor.role not in (Role.STAFF, Role.ADMIN):
-        _fail("discount", "Only staff can apply discounts.")
+    # AUTH-009: the permission, from the resolved membership context. The
+    # same context decides the cap below (AUTH-013).
+    context = authorize(actor, Permission.DISCOUNTS_APPLY)
     try:
         discount_type = DiscountType(raw_type)
     except ValueError:
@@ -160,7 +181,7 @@ def apply_discount(order: Order, raw_type, raw_value, reason: str | None, actor:
             _fail("discount_value", "A percentage discount cannot exceed 100 %.")
         if amount > subtotal:
             _fail("discount_value", "The discount cannot exceed the order subtotal.")
-        cap = _HUNDRED if actor.role == Role.ADMIN else current_settings()[1]
+        cap = discount_cap_for(context)
         if subtotal > 0 and amount * _HUNDRED > subtotal * cap:
             _fail("discount_value", f"Your role may discount at most {cap} % of the subtotal.")
     except PricingError:

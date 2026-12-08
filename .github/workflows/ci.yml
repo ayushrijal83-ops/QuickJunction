@@ -1,4 +1,4 @@
-# Quick Junction CI (M0 baseline).
+# TAVORA CI (M0 baseline).
 #
 # Jobs:
 #   test-sqlite      full suite on the default in-memory SQLite (725 collected).
@@ -28,6 +28,15 @@
 #                    MySQL-only) to pass on MySQL, none skipped -- including the
 #                    exact-value (case-sensitive) role CHECKs, the partial-DDL
 #                    recovery and the atomic-downgrade evidence.
+#                    A sixth covers the DC-campaign migrations (76 passed, 22
+#                    skipped, 1 xfailed). It was added after the first real
+#                    MySQL run of that work found two defects in exactly those
+#                    files -- the owner-slot revision refusing every MySQL
+#                    database over escaped CHECK_CLAUSE text, and the AI-usage
+#                    downgrade dropping an index that backed a foreign key
+#                    (MySQL error 1553). Both passed on SQLite indefinitely.
+#                    Its 22 skips are SQLite-only foreign-key cases plus known
+#                    issue #32, each with a stated reason and listed by -rs.
 #   test-redis       the rate-limiter tests on a disposable Redis service, so the
 #                    Lua sliding window in app/utils/ratelimit.py runs against a
 #                    real server (tests/test_ratelimit_redis.py skips without
@@ -164,6 +173,25 @@ jobs:
           # FOREIGN_KEY_CHECKS=0, the partial-DDL states X and Y with their
           # recovery and retry -- also run on MySQL here.
           grep -Eq "^84 passed(, [0-9]+ warnings?)? in " membership_roles.txt || { echo "::error::expected exactly 84 passed O3.3 membership-role tests on MySQL (none skipped)" >&2; exit 1; }
+
+      - name: Guard - campaign migration tests must execute on MySQL
+        run: |
+          set -o pipefail
+          python -m pytest tests/test_campaign_events_migration.py tests/test_migrations.py             tests/test_m5_migration.py tests/test_owner_slot_migration.py             tests/test_payment_ledger_migration.py tests/test_receipt_paper_width_migration.py             -o addopts="" -q -rs | tee campaign_migrations.txt
+          # The DC-campaign migrations had no MySQL guard until the first real
+          # MySQL run, which found two defects in exactly these files: the
+          # owner-slot revision refused every MySQL database because MySQL
+          # escapes the quotes in information_schema CHECK_CLAUSE, and the
+          # AI-usage revision's downgrade dropped an index backing a foreign
+          # key, which MySQL refuses with error 1553. Both were invisible on
+          # SQLite, so this guard exists to keep them that way no longer.
+          #
+          # Exactly "76 passed, 22 skipped, 1 xfailed": the 22 skips are all
+          # SQLite-only foreign-key cases plus known issue #32 (full downgrade
+          # to base on MySQL), each with a stated reason -- run with -rs so
+          # they are listed, not silent. Any other number means the set
+          # changed and this line needs updating, which is the point.
+          grep -Eq "^76 passed, 22 skipped, 1 xfailed(, [0-9]+ warnings?)? in " campaign_migrations.txt             || { echo "::error::expected exactly 76 passed / 22 skipped / 1 xfailed campaign migration tests on MySQL" >&2; exit 1; }
 
   test-redis:
     name: Tests (Redis rate limiter)

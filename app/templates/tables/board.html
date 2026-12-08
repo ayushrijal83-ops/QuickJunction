@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% from "partials/_dashboard.html" import empty %}
-{% block title %}Tables &mdash; Quick Junction Staff{% endblock %}
+{% block title %}Tables &mdash; TAVORA Staff{% endblock %}
+{# POS-011: the board refreshes itself, like the kitchen board and the
+   order queue (D-UX-02: no new infrastructure, works with no JavaScript). #}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+
 {% block ops_context %}Floor plan{% endblock %}
 
 {% block content %}
@@ -58,7 +62,7 @@
           {# Only legal transitions render; app/services/tables.py re-checks every POST. #}
           {% for next in transitions[table.status] | sort(attribute="value") %}
             <form method="post" action="{{ url_for('tables.set_status', table_id=table.id) }}">
-              {{ form.csrf_token }}
+              {{ form.csrf_token(id=False) if form.csrf_token }}
               <input type="hidden" name="status" value="{{ next.value }}">
               <button type="submit" class="btn btn-sm btn-outline-secondary">{{ next.value.replace("_", " ") | capitalize }}</button>
             </form>

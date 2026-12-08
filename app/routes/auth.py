@@ -34,7 +34,10 @@ auth_bp = Blueprint("auth", __name__)
 # portal is clearly for one kind of user. The customer portal (/login) is
 # the general entry point and accepts every role, routing each account to
 # its own dashboard.
-PORTAL_ROLES = {"staff": Role.STAFF, "admin": Role.ADMIN}
+# DC1: the Branch Manager signs in with branch staff, the Owner with the
+# administrators. A portal still grants nothing -- it only refuses other
+# account types; what the account may do comes from its membership.
+PORTAL_ROLES = {"staff": frozenset({Role.STAFF, Role.MANAGER}), "admin": frozenset({Role.ADMIN, Role.OWNER})}
 
 
 def safe_next_target() -> str | None:
@@ -112,7 +115,7 @@ def register():
             # terms as a normal login. Nothing about authorization changes:
             # register_user() assigns the role, and it is still CUSTOMER.
             login_user(user)
-            flash("Welcome to Quick Junction. Tell us what you like.", "success")
+            flash("Welcome to TAVORA. Tell us what you like.", "success")
             return redirect(url_for("preferences.preferences"))
 
     return render_template("register.html", form=form, staff=False)
@@ -168,7 +171,7 @@ def login(portal: str):
             # Deliberately generic: does not say which of username/password
             # was wrong, and identical whether or not the username exists.
             flash("Invalid username or password.", "error")
-        elif user.is_pending_staff or (portal in PORTAL_ROLES and user.role != PORTAL_ROLES[portal]):
+        elif user.is_pending_staff or (portal in PORTAL_ROLES and user.role not in PORTAL_ROLES[portal]):
             # Correct password, but no session is created. These messages are
             # only reachable with the right password, so they reveal nothing
             # to someone guessing usernames.

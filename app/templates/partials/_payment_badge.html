@@ -10,17 +10,28 @@
    active bug (C1 in the M7.5.3 independent review) is what this branch
    exists to prevent; see app/templates/staff/order_detail.html for the
    matching guard against collecting a second payment on such an order.
-   A ledger-only order (no legacy `order.payment` at all) that is paid
-   then fully refunded still reads "Unpaid" here -- a known minor wording
-   gap, not a financial-correctness one, left as-is. Expects `order`. #}
+   FIN-008 (DC6): a ledger-only order paid then fully refunded used to read
+   "Unpaid" here -- the documented wording gap. It now reads "Fully refunded"
+   from the ledger itself (a refund entry exists and nothing is settled),
+   which is also what the customer sees. FIN-005: a *completed* order that
+   still owes money is named as such, so a finished-but-unpaid bill is never
+   displayed as merely "Unpaid". Expects `order`. #}
+{%- set refunded_entries = order.ledger_entries | selectattr('entry_type.value', 'equalto', 'refund') | list -%}
 {%- if order.amount_settled >= order.total and order.total > 0 -%}
   <span class="qj-status qj-status--paid badge"><i class="bi bi-check-circle" aria-hidden="true"></i>Paid</span>
 {%- elif order.amount_settled > 0 -%}
   <span class="qj-status qj-status--partial badge"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Partially paid</span>
+{#- The legacy branches stay ahead of the new ones: an unreconciled legacy
+    payment must keep reading "Needs reconciliation" (C1), never "Balance
+    due", whatever the order's status. -#}
 {%- elif order.payment is not none and order.payment.fully_refunded -%}
   <span class="qj-status qj-status--refunded badge"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Fully refunded</span>
 {%- elif order.payment is not none -%}
   <span class="qj-status qj-status--short badge"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>Needs reconciliation</span>
+{%- elif refunded_entries -%}
+  <span class="qj-status qj-status--refunded badge"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Fully refunded</span>
+{%- elif order.status.value == "completed" and order.total > 0 -%}
+  <span class="qj-status qj-status--short badge"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>Balance due</span>
 {%- else -%}
   <span class="qj-status qj-status--unpaid badge"><i class="bi bi-hourglass" aria-hidden="true"></i>Unpaid</span>
 {%- endif -%}

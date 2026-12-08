@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Recipe: {{ item.name }} &mdash; Quick Junction Admin{% endblock %}
+{% block title %}Recipe: {{ item.name }} &mdash; TAVORA Admin{% endblock %}
 
 {% block content %}
 <nav aria-label="breadcrumb">
@@ -16,7 +16,11 @@
     <div class="card shadow-sm">
       <div class="card-body p-4">
         <form method="post" novalidate>
-          {{ form.csrf_token }}
+          {{ form.csrf_token(id=False) if form.csrf_token }}
+          {#- UX-012: wrapped so the two columns scroll rather than
+              overflowing the card on a phone. Every other table in the
+              staff and admin interfaces already is. -#}
+          <div class="table-responsive">
           <table class="table align-middle">
             <thead><tr><th scope="col">Ingredient</th><th scope="col" style="width:40%">Per portion</th></tr></thead>
             <tbody>
@@ -33,6 +37,7 @@
               {% endfor %}
             </tbody>
           </table>
+          </div>
           {% if addable %}
             <div class="row g-2 align-items-end mb-3">
               <div class="col-7">

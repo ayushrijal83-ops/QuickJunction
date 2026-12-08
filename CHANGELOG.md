@@ -1,4 +1,37 @@
-# Changelog
+# Changelog
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
+## Brand rename: Quick Junction -> TAVORA
+
+- Product name changed to TAVORA (TAVORA RMS). Naming only: no schema, behaviour, or design change. Technical identifiers (database names, `qj_*` accounts, `qj-*` CSS classes, migrations, model folder names) are intentionally unchanged. See `docs/TAVORA_BRAND_MIGRATION_REPORT.md`.
+
+
+> **Gap notice (INT-005, reviewed 2026-11-20).** This changelog was kept
+> through **M6.2** and then stopped; the entries below are accurate but
+> incomplete. Everything from **M7.x onwards is missing**: the payment ledger
+> (M7.1–M7.5.5), backup and restore tooling, database privilege separation, the
+> shared rate limiter (S1-A/S1-B), the local organization identity (O1),
+> organization membership and roles (O2/O3), membership-based authorization
+> (AUTH-006–019), and the DC1–DC15 completion campaign — point of sale, kitchen,
+> administration, finance, inventory, cloud AI, organization and integration
+> work, then MySQL verification and the browser pass. The migration list below likewise ends well before the current head,
+> `c3a9e5d17f64` (26 revisions).
+>
+> These entries have **not** been reconstructed from git history. A changelog
+> written after the fact reads as though it had been kept at the time, which
+> would misrepresent how reliable it is. The authoritative records are:
+>
+> * `docs/STATUS.md` — what exists now, and what does not;
+> * `docs/MASTER_REQUIREMENTS_AND_DELIVERY_REGISTER.md` — every requirement,
+>   its status, its implementation and its verification;
+> * `docs/PROJECT_PROGRESS.md` — the milestone-by-milestone history;
+> * `docs/PROJECT_COMPLETION_EXECUTION.md` — the DC1–DC15 campaign log;
+> * `git log` — the commits themselves.
+>
+> Resuming this file properly, from the next release onward, is listed in the
+> deferred-work register (§I).
+
 
 All notable changes to Quick Junction are recorded here.
 

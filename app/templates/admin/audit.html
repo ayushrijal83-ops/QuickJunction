@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Audit log &mdash; Quick Junction Admin{% endblock %}
+{% from "partials/_pager.html" import pager %}
+{% block title %}Audit log &mdash; TAVORA Admin{% endblock %}
 
 {% block content %}
 <div class="qj-page-header">
@@ -47,4 +48,6 @@
 {% else %}
   <div class="qj-empty border rounded-3 bg-white"><p class="mb-0">No events recorded{% if selected %} of this type{% endif %}.</p></div>
 {% endif %}
+
+{{ pager(page, "admin_views.audit") }}
 {% endblock %}

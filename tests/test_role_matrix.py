@@ -63,6 +63,11 @@ P = Permission
 ORG_SCOPED = {
     "organization.view", "organization.owner.manage", "organization.admins.manage",
     "organization.members.manage", "menu.manage", "inventory.manage", "audit.view", "accounts.manage",
+    # DC8 / AI-004. Organization-scoped deliberately: that one existing rule
+    # ("a branch role never receives an organization-scoped permission") is
+    # what keeps Manager and Staff away from the provider, so the exclusion
+    # cannot drift out of step with a separate list.
+    "ai.use",
 }
 BRANCH_SCOPED = {
     "branch.members.manage", "branch.profile.manage", "tables.manage", "tables.operate", "orders.view",
@@ -70,6 +75,10 @@ BRANCH_SCOPED = {
     "settings.pricing.manage", "menu.view", "menu.availability", "inventory.view", "inventory.record",
     "inventory.adjust", "reservations.manage", "reports.view",
 }
+#: Every permission in the catalog. Named for its size at the O3.5 review
+#: (26); DC8's AI-004 added ``ai.use``, so it is 27 now. The name is kept
+#: because the reviewed baseline it refers to is what the tests below are
+#: checking against -- each addition since is called out where it lands.
 ALL_26 = ORG_SCOPED | BRANCH_SCOPED
 
 STAFF_10 = {
@@ -81,8 +90,12 @@ MANAGER_DENIED_12 = {
     "refunds.create", "organization.view", "organization.owner.manage", "organization.admins.manage",
     "organization.members.manage", "accounts.manage", "menu.manage", "inventory.manage", "audit.view",
     "branch.members.manage", "branch.profile.manage", "settings.pricing.manage",
+    "ai.use",                      # DC8 / AI-004: Owner and Admin only
 }
-COMPAT_ADMIN_24 = ALL_26 - {"organization.view", "organization.owner.manage"}
+# What a legacy global ADMIN could reach before memberships. ``ai.use`` is
+# not in it: cloud AI did not exist then, and AI-004 grants it to the
+# Owner and Organization Admin **roles**, not to the legacy global role.
+COMPAT_ADMIN_24 = ALL_26 - {"organization.view", "organization.owner.manage", "ai.use"}
 TARGET_SENSITIVE_4 = {
     "accounts.manage", "organization.admins.manage", "organization.members.manage", "branch.members.manage",
 }
@@ -93,9 +106,12 @@ EXPECTED = {
     BranchRole.MANAGER: (STAFF_10 | MANAGER_ADDITIONS, MANAGER_DENIED_12, "staff_cap"),
     BranchRole.STAFF: (STAFF_10, ALL_26 - STAFF_10, "staff_cap"),
 }
+# (allowed, denied) per role. Each pair moved by one when DC8's AI-004
+# added ``ai.use``: Owner 26/0 -> 27/0, Admin 25/1 -> 26/1,
+# Manager 14/12 -> 14/13, Staff 10/16 -> 10/17.
 EXPECTED_COUNTS = {
-    OrganizationRole.OWNER: (26, 0), OrganizationRole.ADMIN: (25, 1),
-    BranchRole.MANAGER: (14, 12), BranchRole.STAFF: (10, 16),
+    OrganizationRole.OWNER: (27, 0), OrganizationRole.ADMIN: (26, 1),
+    BranchRole.MANAGER: (14, 13), BranchRole.STAFF: (10, 17),
 }
 
 _OWNER, _ADMIN, _MANAGER = OrganizationRole.OWNER, OrganizationRole.ADMIN, BranchRole.MANAGER
@@ -148,8 +164,10 @@ def ctx(role: Role, *, active: bool = True, approved: bool = True, **extra) -> A
 
 def test_the_catalog_still_has_exactly_the_26_reviewed_permissions():
     """A new permission must be classified for every role (the module refuses
-    to import otherwise) and reviewed here."""
-    assert len(Permission) == 26
+    to import otherwise) and reviewed here.
+
+    26 at the O3.5 review; 27 since DC8's AI-004 added ``ai.use``."""
+    assert len(Permission) == 27
     assert {p.value for p in Permission} == ALL_26
 
 
@@ -473,24 +491,48 @@ def test_no_restriction_limits_the_owner_against_a_target():
 
 
 @pytest.mark.parametrize("permission", sorted(TARGET_SENSITIVE_4))
-@pytest.mark.parametrize("organization_role", [None, OrganizationRole.ADMIN])
-def test_restrictions_do_not_limit_todays_admin(permission, organization_role):
-    """R1-R3 are metadata: an ADMIN context still holds every target-sensitive
-    permission unconditionally, exactly as before O3.5. The evaluation takes
-    no target and no organization state, so no restriction can be acting."""
-    context = ctx(Role.ADMIN, organization_role=organization_role, organization_id=1, branch_id=1)
+def test_restrictions_do_not_limit_an_admin(permission):
+    """R1-R3 are still metadata: an Admin holds every target-sensitive
+    permission unconditionally. The evaluation takes no target and no
+    organization state, so no restriction can be acting (AUTH-012).
+
+    **Before AUTH-007** this also ran with ``organization_role=None``, where
+    the ADMIN compatibility grant supplied the permission. That shape now
+    holds nothing -- membership grants replaced the compatibility grants --
+    so the ``None`` case was moved to its own statement below rather than
+    dropped."""
+    context = ctx(Role.ADMIN, organization_role=OrganizationRole.ADMIN, organization_id=1, branch_id=1)
     assert has_permission(context, Permission(permission))
     assert Permission(permission) in COMPATIBILITY_GRANTS[Role.ADMIN]
+    assert Permission(permission) in ORGANIZATION_ROLE_GRANTS[OrganizationRole.ADMIN]
 
 
 @pytest.mark.parametrize("permission", sorted(TARGET_SENSITIVE_4))
-def test_a_context_carrying_the_owner_role_gains_nothing_from_r3(permission):
-    """R3 names the Owner as the permitted actor. That grants nothing at
-    runtime: an Owner-role context holds a target-sensitive permission only
-    if its global role's compatibility grants already do."""
+def test_a_membership_blind_admin_context_holds_no_target_sensitive_permission(permission):
+    """The other half of the case above, after AUTH-007: without the
+    membership role there is no permission to restrict in the first place
+    (D-AUTH-02, no global-role fallback)."""
+    assert not has_permission(ctx(Role.ADMIN, organization_id=1, branch_id=1), Permission(permission))
+
+
+@pytest.mark.parametrize("permission", sorted(TARGET_SENSITIVE_4))
+def test_the_owner_role_grants_target_sensitive_permissions_but_r3_still_does_not_run(permission):
+    """R3 names the Owner as the permitted actor over Admin targets.
+
+    **Before AUTH-007:** an Owner-role context gained nothing from that --
+    it held a target-sensitive permission only if its *global* role's
+    compatibility grants did. **After:** the Owner organization role grants
+    all four, from the policy, whatever the global role on the account; what
+    R3 adds is still nothing, because no target is consulted anywhere. That
+    is AUTH-012's work, and ``POLICY_RESTRICTIONS`` is still
+    ``NOT_ENFORCED``."""
     for role in Role:
         context = ctx(role, organization_role=OrganizationRole.OWNER, organization_id=1, branch_id=1)
-        assert has_permission(context, Permission(permission)) == (Permission(permission) in COMPATIBILITY_GRANTS[role])
+        # The policy decides; the global role neither adds nor subtracts --
+        # except for a customer, who is never workforce (D-AUTH-10).
+        expected = role is not Role.CUSTOMER
+        assert has_permission(context, Permission(permission)) is expected
+    assert all(r.enforcement is Enforcement.NOT_ENFORCED for r in POLICY_RESTRICTIONS)
 
 
 # ======================================================================================
@@ -613,8 +655,11 @@ def test_intentional_differences_from_compatibility():
     assert staff == compat_staff                                         # no difference
     assert values(manager - compat_staff) == MANAGER_ADDITIONS           # +4 over STAFF
     assert manager < compat_admin                                        # strictly less than ADMIN
-    assert values(admin - compat_admin) == {"organization.view"}         # +1
-    assert values(owner - compat_admin) == {"organization.view", "organization.owner.manage"}   # +2
+    # +2 and +3. Both gained ``ai.use`` in DC8: cloud AI is new capability
+    # that no legacy global role ever had, so it is an addition over the
+    # compatibility baseline rather than a change to anything it covered.
+    assert values(admin - compat_admin) == {"organization.view", "ai.use"}
+    assert values(owner - compat_admin) == {"organization.view", "organization.owner.manage", "ai.use"}
 
 
 def test_no_policy_removes_a_permission_its_global_role_holds_today():
@@ -645,22 +690,47 @@ def _production_python_files():
 # may start reading the policy without this test saying so.
 _ALLOWED_POLICY_READERS = {"app/services/authz_shadow.py"}
 
+# AUTH-007: one module may *name* the policy in its comments without reading
+# it. ``app/utils/permissions.py`` mirrors the policy's allowed sets into its
+# runtime grant maps (Option A, approved 2026-11-19) and has to say so and
+# say where the parity is pinned -- a reader who cannot find that cross
+# reference is the real risk. It is still forbidden to import it (it cannot:
+# the policy imports *it*), and the import half of this test below still
+# covers it, by AST, exactly as for every other production module.
+_ALLOWED_POLICY_MENTIONS = {"app/utils/permissions.py"}
 
-def test_only_the_shadow_evaluator_imports_or_names_the_policy():
+
+def test_only_the_shadow_evaluator_imports_the_policy():
+    """No production module but the shadow evaluator imports the policy --
+    checked by AST, for every file, including the ones allowed to mention it
+    in a comment."""
     own = REPO_ROOT / "app" / "utils" / "role_matrix.py"
     offenders = []
     for path in _production_python_files():
         if path == own or path.relative_to(REPO_ROOT).as_posix() in _ALLOWED_POLICY_READERS:
             continue
-        source = path.read_text(encoding="utf-8")
-        if "role_matrix" in source:
-            offenders.append(str(path.relative_to(REPO_ROOT)))
-            continue
-        for node in ast.walk(ast.parse(source)):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom) and node.module and "role_matrix" in node.module:
                 offenders.append(str(path.relative_to(REPO_ROOT)))
             elif isinstance(node, ast.Import) and any("role_matrix" in a.name for a in node.names):
                 offenders.append(str(path.relative_to(REPO_ROOT)))
+    assert offenders == []
+
+
+def test_only_the_listed_modules_even_name_the_policy():
+    """And no *other* module so much as names it -- the conservative half of
+    the original check, which catches a reader added through an alias, a
+    string import or a lazy local import that the AST pass above would miss.
+
+    Before AUTH-007 the two halves were one test with a single allowlist;
+    they are split so that mentioning the policy in a comment and importing
+    it are allowed separately, and the second is still allowed to nobody
+    new."""
+    own = REPO_ROOT / "app" / "utils" / "role_matrix.py"
+    allowed = _ALLOWED_POLICY_READERS | _ALLOWED_POLICY_MENTIONS
+    offenders = [str(path.relative_to(REPO_ROOT)) for path in _production_python_files()
+                 if path != own and path.relative_to(REPO_ROOT).as_posix() not in allowed
+                 and "role_matrix" in path.read_text(encoding="utf-8")]
     assert offenders == []
 
 
@@ -726,11 +796,22 @@ def test_importing_the_policy_changes_nothing_in_a_fresh_interpreter():
     assert report == {"loaded_by_app": True, "unchanged": True, "contexts": 5 * 3 * 3 * 2 * 2}
 
 
-def test_runtime_role_grant_maps_are_still_empty():
+def test_the_runtime_role_grant_maps_now_mirror_this_policy():
+    """**Before AUTH-007:** both maps were empty, which is how O3.5 stayed
+    inert -- a policy that no runtime answer could reflect.
+
+    **After AUTH-007 (D-AUTH-02):** the maps *are* this policy's allowed
+    sets, and ``permissions_for()`` answers from them alone. Parity is
+    asserted here from the policy's side and, in both directions and per
+    role, in tests/test_permission_resolution.py. Inertness has not gone
+    away; it moved: nothing reads the maps (no route, no service), which the
+    probe below and that module's AST check both pin."""
     assert set(ORGANIZATION_ROLE_GRANTS) == set(OrganizationRole)
     assert set(BRANCH_ROLE_GRANTS) == set(BranchRole)
-    assert all(grants == frozenset() for grants in ORGANIZATION_ROLE_GRANTS.values())
-    assert all(grants == frozenset() for grants in BRANCH_ROLE_GRANTS.values())
+    for role, policy in ORGANIZATION_ROLE_POLICY.items():
+        assert ORGANIZATION_ROLE_GRANTS[role] == policy.allowed, role
+    for role, policy in BRANCH_ROLE_POLICY.items():
+        assert BRANCH_ROLE_GRANTS[role] == policy.allowed, role
 
 
 # Every runtime context shape: global role (5) x organization role (None,
@@ -740,35 +821,40 @@ def test_runtime_role_grant_maps_are_still_empty():
 # above, which proves they are *unchanged* by importing the policy; this test
 # proves each one is *correct*.
 #
-# DC1 S1 added the ``owner`` and ``manager`` global roles (D-AUTH-01). They are
-# storable account types with no compatibility grant -- their permissions come
-# from membership policy, which is still inert (AUTH-007, stage S3) -- so a
-# context carrying one holds nothing here, active or not.
-_EXPECTED_GLOBAL_GRANTS = {Role.ADMIN: COMPAT_ADMIN_24, Role.STAFF: STAFF_10, Role.CUSTOMER: set(),
-                           Role.OWNER: set(), Role.MANAGER: set()}
+# AUTH-007 (D-AUTH-02): the expected answer is the *membership* role's policy
+# set, not the global role's compatibility grants. Written out from the
+# approved policy sets at the top of this module, independently of the runtime
+# grant maps under test.
+_EXPECTED_MEMBERSHIP_GRANTS = {role: allowed for role, (allowed, _denied, _cap) in EXPECTED.items()}
 
 
-def _expected_permissions(role: Role, active: bool, approved: bool) -> set[str]:
-    """Written out from the approved eligibility rules, independently of
-    ``AuthContext.is_eligible``:
+def _expected_permissions(role: Role, org_role, branch_role, active: bool, approved: bool) -> set[str]:
+    """Written out from the approved rules, independently of
+    ``AuthContext.is_eligible`` and of the runtime maps:
 
-    - an inactive account holds nothing;
-    - a customer holds nothing;
+    - an inactive account holds nothing (eligibility, D-AUTH-10);
     - an active STAFF account awaiting approval holds nothing (pending
-      approval applies to STAFF only);
-    - an active ADMIN holds the ADMIN compatibility grants whatever
-      ``staff_approved`` says;
-    - otherwise the global role's compatibility grants.
+      approval applies to STAFF only); an unapproved ADMIN, OWNER or MANAGER
+      is eligible and unaffected;
+    - a customer holds nothing, whatever membership role is attached;
+    - otherwise the organization role's policy set if the context carries
+      one, else the branch role's, else **nothing** -- the global role is
+      never a fallback (D-AUTH-02).
 
-    Membership roles never change the answer: the policy is inert and the
-    runtime role grant maps are empty."""
+    Before AUTH-007 this function returned the global role's compatibility
+    grants and ignored both membership roles, because the runtime maps were
+    empty and the policy inert."""
     if not active:
         return set()
     if role is Role.CUSTOMER:
         return set()
     if role is Role.STAFF and not approved:
         return set()
-    return _EXPECTED_GLOBAL_GRANTS[role]
+    if org_role is not None:
+        return _EXPECTED_MEMBERSHIP_GRANTS[org_role]
+    if branch_role is not None:
+        return _EXPECTED_MEMBERSHIP_GRANTS[branch_role]
+    return set()
 
 
 def _context_case_id(role, org_role, branch_role, active, approved) -> str:
@@ -794,25 +880,53 @@ def test_the_context_matrix_has_180_distinct_cases():
 
 
 @pytest.mark.parametrize("role, org_role, branch_role, active, approved", _CONTEXT_CASES)
-def test_permissions_for_ignores_the_policy(role, org_role, branch_role, active, approved):
-    """With the policy imported, every context -- whatever membership roles it
-    carries -- holds exactly the permissions the approved eligibility rules
-    give its global role, never the policy's."""
+def test_permissions_for_answers_from_the_policy(role, org_role, branch_role, active, approved):
+    """All 180 runtime context shapes, each against its exact expected set.
+
+    **Before AUTH-007** this test was ``test_permissions_for_ignores_the
+    policy``: every context held its global role's compatibility grants, and
+    the membership roles changed nothing. **After**, the membership role is
+    the whole answer and the global role contributes nothing but eligibility
+    -- so the cases that used to assert "equals COMPATIBILITY_GRANTS[role]"
+    now assert "equals the membership role's policy set", and the contexts
+    with no membership role assert the empty set rather than a fallback.
+
+    The replacement is strictly stronger: it pins 180 exact sets drawn from
+    the policy instead of 5 drawn from the compatibility map."""
     context = ctx(role, active=active, approved=approved, organization_role=org_role, branch_role=branch_role,
                   organization_id=1, branch_id=1)
-    expected = _expected_permissions(role, active, approved)
+    expected = _expected_permissions(role, org_role, branch_role, active, approved)
+
     assert values(permissions_for(context)) == expected
-    if expected:
-        assert permissions_for(context) == COMPATIBILITY_GRANTS[role]
-    else:
+    # The global role is never the answer: with no membership role there is
+    # nothing at all, and a membership role never unions with it.
+    if org_role is None and branch_role is None:
         assert permissions_for(context) == frozenset()
-    assert not has_permission(context, P.ORGANIZATION_OWNER_MANAGE)
-    assert not has_permission(context, P.ORGANIZATION_VIEW)
+    assert not (permissions_for(context) & (COMPATIBILITY_GRANTS[role] - frozenset(
+        Permission(p) for p in expected)))
+    # organization.owner.manage is the Owner organization role's alone, and
+    # organization.view belongs to the two organization roles -- neither is
+    # reachable through any global role or branch role.
+    assert has_permission(context, P.ORGANIZATION_OWNER_MANAGE) is (
+        P.ORGANIZATION_OWNER_MANAGE.value in expected)
+    assert has_permission(context, P.ORGANIZATION_VIEW) is (P.ORGANIZATION_VIEW.value in expected)
 
 
-def test_a_branch_manager_context_holds_none_of_the_manager_additions():
-    context = ctx(Role.STAFF, branch_role=BranchRole.MANAGER, organization_id=1, branch_id=1)
-    assert not any(has_permission(context, Permission(p)) for p in MANAGER_ADDITIONS)
+def test_a_branch_manager_context_holds_the_manager_additions_and_no_more():
+    """**Before AUTH-007:** a context carrying the MANAGER branch role held
+    none of the four manager additions, because the runtime maps were empty.
+
+    **After:** the branch role is the answer, so it holds exactly those four
+    on top of the staff ten -- and still none of the twelve the Manager
+    policy denies, whatever the account's global role. The contradictory
+    STAFF-global pairing used before is kept deliberately: it is the
+    combination the resolver refuses (``role_mismatch``), and it must not
+    widen or narrow the answer here either."""
+    for global_role in (Role.STAFF, Role.MANAGER, Role.ADMIN):
+        context = ctx(global_role, branch_role=BranchRole.MANAGER, organization_id=1, branch_id=1)
+        assert all(has_permission(context, Permission(p)) for p in MANAGER_ADDITIONS)
+        assert values(permissions_for(context)) == EXPECTED[BranchRole.MANAGER][0]
+        assert not any(has_permission(context, p) for p in BRANCH_ROLE_POLICY[BranchRole.MANAGER].denied)
 
 
 # ======================================================================================
@@ -908,9 +1022,27 @@ def test_resolver_still_rejects_stored_owner_and_manager(role, organization_role
     assert caught.value.code == code
 
 
-@pytest.mark.parametrize("role, organization_role, branch_role", [
-    (Role.ADMIN, "admin", None), (Role.STAFF, None, "staff"),
+@pytest.mark.parametrize("role, organization_role, branch_role, expected, delta", [
+    # The delta over what this account could reach before memberships.
+    # ``ai.use`` joined it in DC8: new capability, not a change to an
+    # existing one.
+    (Role.ADMIN, "admin", None, EXPECTED[OrganizationRole.ADMIN][0],
+     {"organization.view", "ai.use"}),
+    (Role.STAFF, None, "staff", EXPECTED[BranchRole.STAFF][0], set()),
 ])
-def test_resolver_still_accepts_the_o33_roles_and_they_add_nothing(role, organization_role, branch_role):
+def test_the_o33_roles_resolve_and_now_answer_from_the_policy(role, organization_role, branch_role,
+                                                              expected, delta):
+    """**Before AUTH-007:** a resolved ADMIN or STAFF context held exactly
+    ``COMPATIBILITY_GRANTS[role]`` -- resolution added nothing.
+
+    **After:** it holds its membership role's policy set. The measured
+    difference for today's accounts, which is the regression statement for
+    this milestone: a resolved Staff account's set is *identical* (the Branch
+    Staff policy is the ten compatibility grants), and a resolved Admin gains
+    ``organization.view`` and loses nothing. No route maps that permission,
+    so no access changes."""
     context = workforce_context(ctx(role), 3, 2, [_row(organization_role, branch_role)])
-    assert permissions_for(context) == COMPATIBILITY_GRANTS[role]
+
+    assert values(permissions_for(context)) == expected
+    assert values(permissions_for(context) - COMPATIBILITY_GRANTS[role]) == delta
+    assert COMPATIBILITY_GRANTS[role] - permissions_for(context) == frozenset()

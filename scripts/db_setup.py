@@ -1,4 +1,4 @@
-"""Quick Junction -- MySQL database setup, verification and reset (Windows helper).
+"""TAVORA -- MySQL database setup, verification and reset (Windows helper).
 
 Normally started by ``scripts/setup_database.bat``, ``scripts/reset_database.bat``
 or ``setup_quick_junction.bat`` rather than directly:
@@ -228,7 +228,7 @@ def admin_connect(s):
             version = cur.fetchone()[0]
         ok(f"Connected to MySQL {version} at {s['host']}:{s['port']} as '{admin_user}'")
         if not version.startswith("8."):
-            say(f"    NOTE: Quick Junction was tested on MySQL 8.0. Version {version} is untested.")
+            say(f"    NOTE: TAVORA was tested on MySQL 8.0. Version {version} is untested.")
         return conn
     fail("Too many failed login attempts.")
 
@@ -393,7 +393,7 @@ def repo_head():
 
 def run_migrations(runtime_url, migrator_url):
     step("Running the database migrations (flask db upgrade) as the migration account")
-    say("    This builds every Quick Junction table from the migration files. It can take a minute.")
+    say("    This builds every TAVORA table from the migration files. It can take a minute.")
     # DATABASE_URL (runtime_url) is still required so the Flask app itself can
     # boot and pass config validation; MIGRATION_DATABASE_URL is what
     # migrations/env.py actually connects with (see that file) -- the
@@ -457,7 +457,7 @@ def verify(s, password, url):
         ok(f"Pricing settings present (tax {row[0]}%, staff discount cap {row[1]}%)")
     conn.close()
 
-    step("Starting Quick Junction against the database (smoke test)")
+    step("Starting TAVORA against the database (smoke test)")
     result = subprocess.run([sys.executable, "-c",
                              "from app import create_app;"
                              "a = create_app('development');"
@@ -512,7 +512,7 @@ def cmd_setup():
     say("")
     say(f"    Database: {s['db']}   Runtime account: {s['user']}   "
         f"Migration account: {s['migrator_user']}   Server: {s['host']}:{s['port']}")
-    if not confirm("Create (or update) the Quick Junction database and both accounts?", default_yes=True):
+    if not confirm("Create (or update) the TAVORA database and both accounts?", default_yes=True):
         say("    Nothing was changed.")
         return
     conn = admin_connect(s)
@@ -534,7 +534,7 @@ def cmd_setup():
     verify(s, password, url)
     maybe_seed(url)
     say("")
-    say("    SUCCESS: the Quick Junction database is ready.")
+    say("    SUCCESS: the TAVORA database is ready.")
 
 
 def cmd_verify():
@@ -544,14 +544,14 @@ def cmd_verify():
     app_connect_check("runtime", s["host"], s["port"], s["db"], s["user"], password)
     verify(s, password, url)
     say("")
-    say("    SUCCESS: the Quick Junction database is verified.")
+    say("    SUCCESS: the TAVORA database is verified.")
 
 
 def cmd_reset():
     s = settings()
     say("")
     say("    ********************************************************************")
-    say("    *  DESTRUCTIVE: this permanently deletes the Quick Junction database *")
+    say("    *  DESTRUCTIVE: this permanently deletes the TAVORA database *")
     say(f"    *  '{s['db']}' on {s['host']}:{s['port']} -- every order, payment,")
     say("    *  reservation, account and audit record in it. It cannot be undone.")
     say("    *  No other database on the server is touched.                      *")
@@ -585,7 +585,7 @@ def cmd_reset():
     verify(s, password, url)
     maybe_seed(url)
     say("")
-    say("    SUCCESS: the Quick Junction database was reset and rebuilt.")
+    say("    SUCCESS: the TAVORA database was reset and rebuilt.")
 
 
 def cmd_narrow_runtime():

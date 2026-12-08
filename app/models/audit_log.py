@@ -132,6 +132,24 @@ class AuditEvent(str, enum.Enum):
     OWNER_TRANSFERRED = "owner_transferred"
     OWNER_RECOVERED = "owner_recovered"
     AUTHZ_SHADOW_DISAGREEMENT = "authz_shadow_disagreement"
+    # Completion campaign (migration 7d3e1f5a9c20), each for an approved
+    # requirement: role changes (AUTH-016/017), ledger corrections (FIN-004),
+    # open-order edits and notes (POS-005/006), the customer profile
+    # (CUST-003), reservation and branding settings (UX-006/002), AI settings
+    # and the manually verified AI plan, menu templates (ORG-007), and the
+    # audit-retention job.
+    WORKFORCE_ROLE_CHANGED = "workforce_role_changed"
+    LEDGER_ADJUSTMENT_RECORDED = "ledger_adjustment_recorded"
+    LEDGER_CORRECTION_RECORDED = "ledger_correction_recorded"
+    ORDER_ITEMS_CHANGED = "order_items_changed"
+    ORDER_NOTES_CHANGED = "order_notes_changed"
+    CUSTOMER_PROFILE_CHANGED = "customer_profile_changed"
+    RESERVATION_SETTINGS_CHANGED = "reservation_settings_changed"
+    BRANDING_CHANGED = "branding_changed"
+    AI_SETTINGS_CHANGED = "ai_settings_changed"
+    AI_PLAN_CHANGED = "ai_plan_changed"
+    MENU_TEMPLATE_CHANGED = "menu_template_changed"
+    AUDIT_RETENTION_APPLIED = "audit_retention_applied"
 
 
 class AuditLog(db.Model):

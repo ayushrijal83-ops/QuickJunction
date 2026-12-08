@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Order #{{ order.id }} &mdash; Quick Junction Staff{% endblock %}
+{% block title %}Order #{{ order.id }} &mdash; TAVORA Staff{% endblock %}
 
 {% from "partials/_dashboard.html" import steps %}
 {% block ops_context %}Service &middot; order detail{% endblock %}
@@ -26,7 +26,21 @@
 <div class="row g-4">
   <div class="col-lg-8">
     <div class="card mb-4">
-      <div class="card-header"><strong>Items</strong></div>
+      <div class="card-header d-flex align-items-center justify-content-between">
+        <strong>Items</strong>
+        {# POS-010: the printable bill, in a new tab so the order page stays. #}
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('staff_orders.order_receipt', order_id=order.id) }}" target="_blank" rel="noopener"><i class="bi bi-printer me-1" aria-hidden="true"></i>Print bill</a>
+        {% if editable %}
+          <span class="small text-secondary">Editable &mdash; totals recalculate on save</span>
+        {% elif order.status.value not in ("completed", "cancelled") %}
+          {# POS-005: why editing is closed, so staff are not left guessing. #}
+          <span class="small text-secondary">
+            {% if order.amount_settled > 0 %}Paid &mdash; refund before changing items
+            {% elif order.discount_amount > 0 %}Discounted &mdash; remove the discount to change items
+            {% else %}{{ order.status.value | capitalize }} &mdash; items are fixed{% endif %}
+          </span>
+        {% endif %}
+      </div>
       <div class="table-responsive">
         <table class="table align-middle mb-0">
           <thead class="table-light">
@@ -35,6 +49,7 @@
               <th scope="col" class="text-end">Unit price</th>
               <th scope="col" class="text-center">Qty</th>
               <th scope="col" class="text-end">Line total</th>
+              {% if editable %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -42,21 +57,57 @@
                the current menu price. #}
             {% for item in order.items %}
               <tr>
-                <td>{{ item.item_name_snapshot }}</td>
+                <td>
+                  {{ item.item_name_snapshot }}
+                  {# POS-006: the line's own note, under the dish it belongs to. #}
+                  {% if item.notes %}<div class="small text-warning-emphasis"><i class="bi bi-chat-left-text me-1" aria-hidden="true"></i>{{ item.notes }}</div>{% endif %}
+                </td>
                 <td class="text-end qj-price">{{ item.unit_price_snapshot | money }}</td>
-                <td class="text-center">{{ item.quantity }}</td>
+                <td class="text-center">
+                  {% if editable %}
+                    <form method="post" action="{{ url_for('staff_orders.update_item_quantity', order_id=order.id, item_id=item.id) }}" class="d-inline-flex gap-1">
+                      {{ item_quantity_form.csrf_token(id=False) if item_quantity_form.csrf_token }}
+                      <label class="visually-hidden" for="qty-{{ item.id }}">Quantity of {{ item.item_name_snapshot }}</label>
+                      <input class="form-control form-control-sm" style="width:4.5rem" id="qty-{{ item.id }}"
+                             name="quantity" type="number" min="1" max="20" value="{{ item.quantity }}">
+                      <button class="btn btn-sm btn-outline-secondary" type="submit">Set</button>
+                    </form>
+                  {% else %}{{ item.quantity }}{% endif %}
+                </td>
                 <td class="text-end qj-price">{{ item.line_total | money }}</td>
+                {% if editable %}
+                  <td class="text-end text-nowrap">
+                    <details class="d-inline-block text-start">
+                      <summary class="small text-secondary">Note</summary>
+                      <form method="post" action="{{ url_for('staff_orders.set_item_note', order_id=order.id, item_id=item.id) }}" class="mt-1">
+                        {{ notes_form.csrf_token(id=False) if notes_form.csrf_token }}
+                        <label class="visually-hidden" for="item-note-{{ item.id }}">Note for {{ item.item_name_snapshot }}</label>
+                        <input class="form-control form-control-sm" id="item-note-{{ item.id }}" name="notes"
+                               maxlength="255" value="{{ item.notes or '' }}" placeholder="e.g. extra spicy">
+                        <button class="btn btn-sm btn-outline-secondary mt-1" type="submit">Save note</button>
+                      </form>
+                    </details>
+                    {% if order.items | length > 1 %}
+                      <form method="post" action="{{ url_for('staff_orders.remove_item', order_id=order.id, item_id=item.id) }}" class="d-inline"
+                            data-confirm="Remove {{ item.item_name_snapshot }}?" data-confirm-body="The order total is recalculated."
+                            data-confirm-ok="Remove" data-confirm-cancel="Keep it">
+                        {{ notes_form.csrf_token(id=False) if notes_form.csrf_token }}
+                        <button class="btn btn-sm btn-outline-danger" type="submit">Remove</button>
+                      </form>
+                    {% endif %}
+                  </td>
+                {% endif %}
               </tr>
             {% endfor %}
           </tbody>
           <tfoot class="table-light">
             <tr>
-              <th scope="row" colspan="3" class="text-end fw-normal">Subtotal</th>
+              <th scope="row" colspan="{{ 4 if editable else 3 }}" class="text-end fw-normal">Subtotal</th>
               <td class="text-end qj-price">{{ order.subtotal | money }}</td>
             </tr>
             {% if order.discount_amount > 0 %}
               <tr>
-                <th scope="row" colspan="3" class="text-end fw-normal">
+                <th scope="row" colspan="{{ 4 if editable else 3 }}" class="text-end fw-normal">
                   Discount
                   {% if order.discount_type and order.discount_type.value == "percent" %}({{ order.discount_value }}%){% endif %}
                   <div class="small text-secondary">&ldquo;{{ order.discount_reason }}&rdquo;</div>
@@ -65,17 +116,68 @@
               </tr>
             {% endif %}
             <tr>
-              <th scope="row" colspan="3" class="text-end fw-normal">Tax ({{ order.tax_rate }}%)</th>
+              <th scope="row" colspan="{{ 4 if editable else 3 }}" class="text-end fw-normal">Tax ({{ order.tax_rate }}%)</th>
               <td class="text-end qj-price">{{ order.tax_amount | money }}</td>
             </tr>
             <tr>
-              <th scope="row" colspan="3" class="text-end">Total</th>
+              <th scope="row" colspan="{{ 4 if editable else 3 }}" class="text-end">Total</th>
               <td class="text-end qj-price fw-semibold">{{ order.total | money }}</td>
             </tr>
           </tfoot>
         </table>
       </div>
+      {% if editable %}
+        {# POS-005: add a line. The service re-resolves the item against the
+           live menu and prices it from there -- nothing posted here sets a
+           price, and a sold-out dish cannot be added. #}
+        <div class="card-footer">
+          <form method="post" action="{{ url_for('staff_orders.add_item', order_id=order.id) }}" class="row g-2 align-items-end">
+            {{ item_form.csrf_token(id=False) if item_form.csrf_token }}
+            <div class="col-12 col-md-5">
+              <label class="form-label small mb-0" for="add-item">Add an item</label>
+              <select class="form-select form-select-sm" id="add-item" name="menu_item_id">
+                {% for available in available_items %}
+                  <option value="{{ available.id }}">{{ available.name }} &middot; {{ available.price | money }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-4 col-md-2">
+              <label class="form-label small mb-0" for="add-quantity">Qty</label>
+              <input class="form-control form-control-sm" id="add-quantity" name="quantity" type="number" min="1" max="20" value="1">
+            </div>
+            <div class="col-8 col-md-3">
+              <label class="form-label small mb-0" for="add-note">Note</label>
+              <input class="form-control form-control-sm" id="add-note" name="notes" maxlength="255" placeholder="optional">
+            </div>
+            <div class="col-12 col-md-2 d-grid">
+              <button class="btn btn-sm btn-success" type="submit">Add</button>
+            </div>
+          </form>
+        </div>
+      {% endif %}
     </div>
+
+    {# POS-006: the whole-order note -- an allergy, a request from the table.
+       The kitchen board shows it (KITCHEN-005). #}
+    {% if order.status.value not in ("completed", "cancelled") %}
+      <div class="card mb-4">
+        <div class="card-header"><strong>Order note</strong></div>
+        <div class="card-body">
+          <form method="post" action="{{ url_for('staff_orders.set_notes', order_id=order.id) }}">
+            {{ notes_form.csrf_token(id=False) if notes_form.csrf_token }}
+            <label class="visually-hidden" for="order-notes">Order note</label>
+            <textarea class="form-control" id="order-notes" name="notes" rows="2" maxlength="500"
+                      placeholder="Allergies, &ldquo;no onions&rdquo;, anything the kitchen must know">{{ order.notes or "" }}</textarea>
+            <button class="btn btn-sm btn-outline-secondary mt-2" type="submit">Save note</button>
+          </form>
+        </div>
+      </div>
+    {% elif order.notes %}
+      <div class="card mb-4">
+        <div class="card-header"><strong>Order note</strong></div>
+        <div class="card-body"><p class="mb-0">{{ order.notes }}</p></div>
+      </div>
+    {% endif %}
 
     {# Only unpaid, unfinished orders can be discounted; app/services/pricing.py
        re-checks everything, including the role's cap, on every POST. #}
@@ -85,7 +187,7 @@
         <div class="card-body">
           <form method="post" action="{{ url_for('staff_orders.discount_order', order_id=order.id) }}"
                 class="row g-2 align-items-end" novalidate>
-            {{ discount_form.csrf_token }}
+            {{ discount_form.csrf_token(id=False) if discount_form.csrf_token }}
             <div class="col-sm-3">
               <label class="form-label small" for="discount_type">Type</label>
               <select class="form-select form-select-sm" id="discount_type" name="discount_type">
@@ -177,13 +279,34 @@
                 {% if e.refunded_amount > 0 %}<br><span class="text-secondary">Refunded {{ e.refunded_amount | money }}</span>{% endif %}
               </dd>
             </dl>
-            {% if current_user.role.value == "admin" and e.refunded_amount < e.amount %}
+            {% if can("payments.record") %}
+              {# FIN-004: a signed correction to this payment -- a new ledger
+                 entry, never an edit. The service bounds it so it can never
+                 fall behind what has been refunded here. #}
+              <form method="post" action="{{ url_for('staff_orders.correct_order_payment', order_id=order.id, entry_id=e.id) }}"
+                    class="row g-1 align-items-end mb-3" novalidate>
+                {{ correction_form.csrf_token(id=False) if correction_form.csrf_token }}
+                <div class="col-5">
+                  <label class="form-label small mb-0" for="correction_amount_{{ e.id }}">Correct by</label>
+                  <input class="form-control form-control-sm" id="correction_amount_{{ e.id }}" name="amount"
+                         inputmode="decimal" placeholder="-5.00" aria-describedby="correction_help_{{ e.id }}">
+                </div>
+                <div class="col-5">
+                  <label class="form-label small mb-0" for="correction_reason_{{ e.id }}">Reason</label>
+                  <input class="form-control form-control-sm" id="correction_reason_{{ e.id }}" name="reason"
+                         maxlength="255" required>
+                </div>
+                <div class="col-2 d-grid"><button class="btn btn-sm btn-outline-secondary" type="submit">Correct</button></div>
+                <div class="form-text" id="correction_help_{{ e.id }}">Signed: negative reduces what this payment counts as.</div>
+              </form>
+            {% endif %}
+            {% if can("refunds.create") and e.refunded_amount < e.amount %}
               <div class="qj-danger-zone mb-3">
               <div class="qj-danger-zone__title mb-2"><i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Refund this payment (admin)</div>
               <form method="post" action="{{ url_for('staff_orders.refund_order_payment', order_id=order.id, entry_id=e.id) }}" novalidate
                     data-confirm="Refund this payment?" data-confirm-body="The refund is recorded against order #{{ order.id }} and appears in sales reports. This cannot be undone."
                     data-confirm-ok="Issue refund" data-confirm-cancel="Go back">
-                {{ refund_form.csrf_token }}
+                {{ refund_form.csrf_token(id=False) if refund_form.csrf_token }}
                 <div class="input-group input-group-sm mb-1">
                   <span class="input-group-text">Refund</span>
                   <input class="form-control" name="amount" inputmode="decimal" value="{{ e.amount - e.refunded_amount }}" aria-label="Refund amount">
@@ -203,14 +326,63 @@
         {% elif order.status.value == "cancelled" %}
           <p class="mb-0 text-secondary">Cancelled &mdash; nothing to collect.</p>
         {% endif %}
+        {% if balance_due <= 0 and payment_entries and order.status.value == "completed" %}
+          <p class="small text-success mb-0 mt-2"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Settled in full.</p>
+        {% endif %}
 
-        {% if balance_due > 0 and order.status.value not in ("completed", "cancelled") and not unreconciled_legacy_payment %}
-          <p class="small text-secondary {{ 'mt-3' if payment_entries }}">
+        {# FIN-004: the corrections and adjustments already on this order, and
+           the form for a standalone one. Their own list: they are not
+           payments and must never read as money received. #}
+        {% set corrections = order.ledger_entries | rejectattr('entry_type.value', 'in', ['payment', 'refund']) | list %}
+        {% if corrections %}
+          <dl class="row mb-0 small border-top mt-3 pt-2">
+            {% for c in corrections %}
+              <dt class="col-7 fw-normal text-secondary">{{ c.entry_type.value | capitalize }} &middot; {{ c.created_at.strftime("%d %b %H:%M") }}</dt>
+              <dd class="col-5 text-end qj-price">{{ c.amount | money }}</dd>
+              {% if c.reason %}<dd class="col-12 text-secondary small mb-1">{{ c.reason }}</dd>{% endif %}
+            {% endfor %}
+          </dl>
+        {% endif %}
+        {% if can("payments.record") and order.status.value != "cancelled" %}
+          <details class="mt-3">
+            <summary class="small text-secondary">Record an adjustment</summary>
+            <form method="post" action="{{ url_for('staff_orders.record_order_adjustment', order_id=order.id) }}"
+                  class="row g-1 align-items-end mt-1" novalidate>
+              {{ correction_form.csrf_token(id=False) if correction_form.csrf_token }}
+              <div class="col-5">
+                <label class="form-label small mb-0" for="adjustment_amount">Amount</label>
+                <input class="form-control form-control-sm" id="adjustment_amount" name="amount"
+                       inputmode="decimal" placeholder="-5.00" aria-describedby="adjustment_help">
+              </div>
+              <div class="col-5">
+                <label class="form-label small mb-0" for="adjustment_reason">Reason</label>
+                <input class="form-control form-control-sm" id="adjustment_reason" name="reason" maxlength="255" required>
+              </div>
+              <div class="col-2 d-grid"><button class="btn btn-sm btn-outline-secondary" type="submit">Record</button></div>
+              <div class="form-text" id="adjustment_help">Signed, and not tied to one payment. Bounded by the order total.</div>
+            </form>
+          </details>
+        {% endif %}
+
+        {# FIN-005 (approved per-order design): a *completed* order keeps its
+           balance and stays collectable -- preparation being finished does not
+           settle the bill, and hiding the form here is what used to strand the
+           obligation. Cancelled orders have nothing to collect, and an
+           unreconciled legacy payment still blocks a second charge (C1). #}
+        {% if balance_due > 0 and order.status.value != "cancelled" and not unreconciled_legacy_payment %}
+          {% if order.status.value == "completed" %}
+            <div class="alert alert-warning small mt-3 mb-2">
+              <strong>Completed, with {{ balance_due | money }} still due.</strong>
+              Collect it here; the order stays in the outstanding figure on the
+              sales report until it is settled.
+            </div>
+          {% endif %}
+          <p class="small text-secondary {{ 'mt-3' if payment_entries and order.status.value != "completed" }}">
             Collect <strong class="qj-price">{{ balance_due | money }}</strong> (full or partial):
           </p>
           <form method="post" action="{{ url_for('staff_orders.record_order_payment', order_id=order.id) }}"
                 class="row g-2 align-items-end" novalidate>
-            {{ payment_form.csrf_token }}
+            {{ payment_form.csrf_token(id=False) if payment_form.csrf_token }}
             <div class="col-6">
               <label class="form-label small" for="payment_amount">Amount</label>
               <input class="form-control form-control-sm" id="payment_amount" name="amount" inputmode="decimal"
@@ -244,7 +416,7 @@
             {% for status in next_statuses %}
               <form method="post" action="{{ url_for('staff_orders.order_status_update', order_id=order.id) }}"
                     {% if status.value == "cancelled" %}data-confirm="Cancel order #{{ order.id }}?" data-confirm-body="The customer will see it as cancelled by the restaurant. This action cannot be undone." data-confirm-ok="Cancel order" data-confirm-cancel="Keep order"{% endif %}>
-                {{ form.csrf_token }}
+                {{ form.csrf_token(id=False) if form.csrf_token }}
                 <input type="hidden" name="status" value="{{ status.value }}">
                 {% if status.value == "cancelled" %}
                   <input class="form-control form-control-sm mb-1" name="reason" maxlength="255"

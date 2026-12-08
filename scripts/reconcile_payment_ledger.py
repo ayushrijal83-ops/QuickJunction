@@ -1,4 +1,4 @@
-"""Quick Junction -- payment-ledger legacy-data reconciliation (M7.5.4).
+"""TAVORA -- payment-ledger legacy-data reconciliation (M7.5.4).
 
     python scripts/reconcile_payment_ledger.py
     python scripts/reconcile_payment_ledger.py --database-url mysql+pymysql://...

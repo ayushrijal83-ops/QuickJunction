@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/_forms.html" import field, select, submit %}
-{% block title %}Restaurant profile &mdash; Quick Junction Admin{% endblock %}
+{% block title %}Restaurant profile &mdash; TAVORA Admin{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
@@ -8,7 +8,7 @@
     <h1 class="h3 mb-1">Restaurant profile</h1>
     <p class="text-secondary">
       How your restaurant appears to guests and customers: the site header, page titles and footer.
-      Quick Junction stays the name of the software.
+      TAVORA stays the name of the software.
       <a href="{{ url_for('admin_settings.pricing') }}">Pricing settings &rarr;</a>
     </p>
     <div class="card shadow-sm">
@@ -23,7 +23,51 @@
             <div class="col-md-6">{{ field(form.email, inputmode="email") }}</div>
           </div>
           {{ select(form.default_locale, help="Used when a visitor has not chosen a language and their browser does not ask for English or Nepali.") }}
+          {#- D-POS-02: the paper the till printer is loaded with. Phrased as
+              hardware, not taste, and honest that no physical printer has
+              been tested -- the preview link on a receipt shows the layout. -#}
+          {{ select(form.receipt_paper_width, help="The paper roll your receipt printer uses. It sets the width the bill is printed into; a bill can be previewed at either width from the receipt page.") }}
           {{ submit("Save restaurant profile") }}
+        </form>
+
+        {#- UX-002: the logo. A separate form because it is a file upload
+            with its own validation and its own audit entry -- folding it
+            into the profile form would mean a rejected image discarded
+            every other edit on the page. -#}
+        <hr class="my-4">
+        <h2 class="h6">Logo</h2>
+        <p class="text-secondary small">
+          Shown in the header of customer pages and printed on receipts. PNG, JPEG or
+          WebP, up to 512&nbsp;KB. If there is no logo, the restaurant&rsquo;s initial is
+          shown instead.
+        </p>
+
+        {% if has_logo %}
+          <div class="d-flex align-items-center gap-3 mb-3">
+            <img src="{{ url_for('branding.logo') }}" alt="The current logo"
+                 style="height:3rem;width:auto;max-width:10rem;object-fit:contain">
+            <form method="post" action="{{ url_for('admin_settings.remove_logo') }}">
+              {{ form.csrf_token(id=False) if form.csrf_token }}
+              <button class="btn btn-sm btn-outline-danger" type="submit">Remove logo</button>
+            </form>
+          </div>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('admin_settings.logo') }}"
+              enctype="multipart/form-data">
+          {{ form.csrf_token(id=False) if form.csrf_token }}
+          <div class="mb-2">
+            <label class="form-label" for="logo">
+              {{ "Replace the logo" if has_logo else "Upload a logo" }}
+            </label>
+            <input class="form-control" type="file" id="logo" name="logo"
+                   accept="image/png,image/jpeg,image/webp" required>
+            <div class="form-text">
+              SVG files are not accepted: they can contain scripts, so they are not safe
+              to serve from this site.
+            </div>
+          </div>
+          <button class="btn btn-secondary" type="submit">Save logo</button>
         </form>
       </div>
     </div>

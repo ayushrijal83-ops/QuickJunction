@@ -1,8 +1,18 @@
 {% extends "base.html" %}
-{% block title %}New order &mdash; Quick Junction Staff{% endblock %}
+{% from "partials/_dashboard.html" import page_head, empty %}
+{% block title %}New order &mdash; TAVORA Staff{% endblock %}
 
 {% block ops_context %}Service &middot; new order{% endblock %}
 {% block content %}
+{# UI redesign (2026-11-21). This page was a three-column table with a number
+   box per row -- accurate, and slow to use with a thumb on a counter
+   tablet. It is now a card grid with a sticky order panel.
+
+   The server contract is UNCHANGED and that is deliberate: the same
+   `qty_<id>` inputs, the same `source` radios, the same `table_id` select
+   and the same `action=review|create` submits. Nothing about pricing,
+   tax, table seating or order creation moved -- only how the staff member
+   reaches them. #}
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
     <li class="breadcrumb-item"><a href="{{ url_for('staff_orders.order_list') }}">Order queue</a></li>
@@ -10,111 +20,164 @@
   </ol>
 </nav>
 
-<div class="qj-page-header">
-  <div>
-    <div class="qj-eyebrow">Service</div>
-    <h1>New order</h1>
-    <p class="text-secondary mb-0">Dine-in or takeaway. Prices come from the menu and are recalculated when the order is created.</p>
-  </div>
-</div>
+{% call page_head("New order", eyebrow="Service",
+                  sub="Dine-in or takeaway. Prices come from the menu and are recalculated when the order is created.") %}
+  <a class="qj-btn qj-btn--ghost" href="{{ url_for('staff_orders.order_list') }}">
+    <i class="bi bi-arrow-left" aria-hidden="true"></i>Back to queue
+  </a>
+{% endcall %}
 
 {% set chosen_source = form.source.data or "dine_in" %}
+{% set source_icons = {"dine_in": "shop", "takeaway": "bag", "online": "globe", "delivery": "scooter"} %}
 <form method="post" action="{{ url_for('staff_orders.order_new') }}" novalidate>
-  {{ form.csrf_token }}
-  <div class="row g-4">
-    <div class="col-lg-8">
-      <div class="card">
-        <div class="card-header"><h2 class="qj-section-title">Menu</h2></div>
-        {% if items %}
-          <div class="table-responsive qj-scroll">
-            <table class="table align-middle mb-0">
-              <thead class="table-light">
-                <tr>
-                  <th scope="col">Item</th>
-                  <th scope="col" class="text-end">Price</th>
-                  <th scope="col" class="text-center" style="width: 7rem">Qty</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for item in items %}
-                  <tr>
-                    <td><label for="qty_{{ item.id }}" class="mb-0">{{ item.name }}</label>
-                        <span class="small text-secondary">&middot; {{ item.category.name }}</span></td>
-                    <td class="text-end qj-price">{{ item.price | money }}</td>
-                    <td><input class="form-control form-control-sm text-center" type="number" inputmode="numeric"
-                               min="1" max="{{ max_qty }}" step="1" name="qty_{{ item.id }}" id="qty_{{ item.id }}"
-                               value="{{ cart.get(item.id | string, '') }}"></td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% else %}
-          <div class="card-body text-secondary">No dishes are available right now.</div>
-        {% endif %}
-      </div>
+  {{ form.csrf_token(id=False) if form.csrf_token }}
+  <div class="qj-pos">
+
+    {# ---------------------------------------------------------------- menu #}
+    <div>
+      {% if items %}
+        {# Grouped by category so a cook's eye lands on a section rather
+           than scanning one long list. Server-side grouping only: no
+           client filtering, so the page works without JavaScript. #}
+        {% set grouped = items | groupby("category.name") %}
+        {% for category, dishes in grouped %}
+          <section class="qj-section mt-0 mb-4" aria-labelledby="cat-{{ loop.index }}">
+            <div class="qj-section__head">
+              <h2 class="qj-eyebrow mb-0" id="cat-{{ loop.index }}">{{ category }}</h2>
+              <span class="qj-badge qj-badge--neutral">{{ dishes | length }}</span>
+            </div>
+            <div class="qj-pos__grid">
+              {% for item in dishes %}
+                {% set in_cart = cart.get(item.id | string, '') %}
+                <div class="qj-pos__item{{ ' is-in-order' if in_cart }}">
+                  <label class="qj-pos__item-name" for="qty_{{ item.id }}">{{ item.name }}</label>
+                  <span class="qj-pos__item-price qj-price">{{ item.price | money }}</span>
+                  <div class="qj-pos__item-qty">
+                    <label class="visually-hidden" for="qty_{{ item.id }}">Quantity of {{ item.name }}</label>
+                    <input class="form-control form-control-sm" type="number" inputmode="numeric"
+                           min="1" max="{{ max_qty }}" step="1" name="qty_{{ item.id }}" id="qty_{{ item.id }}"
+                           value="{{ in_cart }}" placeholder="0" aria-label="Quantity of {{ item.name }}">
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          </section>
+        {% endfor %}
+      {% else %}
+        {{ empty("egg-fried", "Nothing is available",
+                 "No dish is on sale right now. Turn items back on from menu availability.",
+                 "Menu availability", url_for('staff_menu.availability_list')) }}
+      {% endif %}
     </div>
 
-    <div class="col-lg-4">
-      <div class="card mb-3">
-        <div class="card-body">
-          <fieldset class="mb-3">
-            <legend class="qj-eyebrow mb-2">Order type</legend>
+    {# ---------------------------------------------------------- order panel #}
+    <aside class="qj-pos__cart" aria-label="Order being built">
+      <div class="qj-surface qj-raise-2 p-4 mb-3">
+        <fieldset class="mb-4">
+          <legend class="qj-label mb-2">Order type</legend>
+          {# A segmented control built from the same radios as before, so
+             the form posts exactly what it always did and the keyboard
+             still moves through it with the arrow keys. #}
+          <div class="qj-radio-set">
             {% for source in sources %}
-              <div class="form-check">
-                <input class="form-check-input" type="radio" name="source" id="source-{{ source.value }}"
-                       value="{{ source.value }}" {% if source.value == chosen_source %}checked{% endif %}>
-                <label class="form-check-label" for="source-{{ source.value }}">{{ source.value.replace("_", "-") | capitalize }}</label>
-              </div>
+              <input class="qj-radio-set__input" type="radio" name="source" id="source-{{ source.value }}"
+                     value="{{ source.value }}" {% if source.value == chosen_source %}checked{% endif %}>
+              <label class="qj-radio-set__label" for="source-{{ source.value }}">
+                <i class="bi bi-{{ source_icons.get(source.value, 'dot') }}" aria-hidden="true"></i>
+                {{ source.value.replace("_", "-") | capitalize }}
+              </label>
             {% endfor %}
-          </fieldset>
-          <div class="mb-3">
-            <label class="form-label" for="table_id">Table (dine-in only)</label>
-            <select class="form-select" name="table_id" id="table_id">
-              <option value="">No table</option>
-              {% for table in tables %}
-                <option value="{{ table.id }}" {% if form.table_id.data == table.id | string %}selected{% endif %}>
-                  {{ table.name }} ({{ table.capacity }} seats{% if table.status.value == "reserved" %}, reserved{% endif %})</option>
-              {% endfor %}
-            </select>
-            {% if not tables %}<div class="form-text">No table is free to seat right now.</div>{% endif %}
           </div>
+        </fieldset>
+
+        <div class="qj-field mb-0">
+          <label class="form-label" for="table_id">Table <span class="text-secondary fw-normal">(dine-in only)</span></label>
+          <select class="form-select" name="table_id" id="table_id">
+            <option value="">No table</option>
+            {% for table in tables %}
+              <option value="{{ table.id }}" {% if form.table_id.data == table.id | string %}selected{% endif %}>
+                {{ table.name }} ({{ table.capacity }} seats{% if table.status.value == "reserved" %}, reserved{% endif %})</option>
+            {% endfor %}
+          </select>
+          {% if not tables %}<div class="form-text">No table is free to seat right now.</div>{% endif %}
         </div>
       </div>
 
-      {% if view %}
-        <div class="card mb-3">
-          <div class="card-header"><h2 class="qj-section-title">Current order</h2></div>
-          <ul class="list-group list-group-flush">
+      <div class="qj-surface qj-raise-2 mb-3">
+        <div class="qj-card__head">
+          <h2 class="qj-section-title mb-0"><i class="bi bi-receipt text-secondary" aria-hidden="true"></i> Current order</h2>
+          {% if view %}<span class="qj-badge qj-badge--brand">{{ view.lines | length }}</span>{% endif %}
+        </div>
+        {% if view and view.lines %}
+          <ul class="qj-order-lines">
             {% for line in view.lines %}
-              <li class="list-group-item d-flex justify-content-between">
+              <li>
                 {% if line.menu_item %}
-                  <span>{{ line.menu_item.name }} &times; {{ line.quantity }}</span>
+                  <span class="qj-order-lines__name">{{ line.menu_item.name }}</span>
+                  <span class="qj-order-lines__qty">&times;{{ line.quantity }}</span>
                   <span class="qj-price">{{ line.line_total | money }}</span>
                 {% else %}
-                  <span>Item #{{ line.menu_item_id }} <span class="badge text-bg-secondary">No longer available</span></span>
+                  <span class="qj-order-lines__name">Item #{{ line.menu_item_id }}</span>
+                  <span class="qj-status qj-status--cancelled">No longer available</span>
                 {% endif %}
               </li>
             {% endfor %}
           </ul>
-          <div class="card-body">
+          <div class="p-4 pt-3">
             {% set tax_rate, tax_amount, total = pricing_preview %}
-            <dl class="row mb-0">
-              <dt class="col-7 fw-normal">Subtotal</dt><dd class="col-5 text-end qj-price mb-1">{{ view.subtotal | money }}</dd>
-              <dt class="col-7 fw-normal">Tax ({{ tax_rate }}%)</dt><dd class="col-5 text-end qj-price mb-1">{{ tax_amount | money }}</dd>
-              <dt class="col-7">Total</dt><dd class="col-5 text-end qj-price h5 mb-0">{{ total | money }}</dd>
+            <dl class="qj-totals mb-0">
+              <dt>Subtotal</dt><dd class="qj-price">{{ view.subtotal | money }}</dd>
+              <dt>Tax ({{ tax_rate }}%)</dt><dd class="qj-price">{{ tax_amount | money }}</dd>
             </dl>
+            <div class="qj-pos__total mt-3">
+              <span class="qj-label mb-0">Total</span>
+              <span class="qj-pos__total-value qj-price">{{ total | money }}</span>
+            </div>
           </div>
-        </div>
-      {% endif %}
-
-      <div class="d-grid gap-2">
-        <button class="btn btn-outline-secondary" type="submit" name="action" value="review">Review totals</button>
-        {% if view and not view.has_unavailable %}
-          <button class="btn btn-success btn-lg" type="submit" name="action" value="create">Create order</button>
+        {% else %}
+          <div class="p-4 text-secondary small mb-0">
+            Set a quantity against a dish, then <strong>review totals</strong>. Prices are
+            recalculated on the server either way.
+          </div>
         {% endif %}
       </div>
+
+      <div class="d-grid gap-2">
+        <button class="qj-btn qj-btn--outline qj-btn--lg" type="submit" name="action" value="review">
+          <i class="bi bi-calculator" aria-hidden="true"></i>Review totals
+        </button>
+        {% if view and not view.has_unavailable %}
+          <button class="qj-btn qj-btn--clay qj-btn--touch" type="submit" name="action" value="create" data-submit-once>
+            <i class="bi bi-check2-circle" aria-hidden="true"></i>Create order
+          </button>
+        {% endif %}
+      </div>
+    </aside>
+  </div>
+
+  {# Below lg the order panel sits under the whole product list: measured at
+     390 px, reaching the submit meant scrolling 2,149 px after setting a
+     quantity. This bar keeps the running total and the same two submits in
+     reach on a phone or a counter tablet.
+
+     They are the SAME buttons -- same `name`, same `value`, inside the same
+     form -- so the server sees exactly what it always did and only the one
+     actually pressed is posted. No contract changed, and the desktop
+     layout is untouched. #}
+  {% if pricing_preview %}{% set _rate, _tax, bar_total = pricing_preview %}{% endif %}
+  <div class="qj-pos__bar d-lg-none" role="group" aria-label="Order actions">
+    <div class="qj-pos__bar-total">
+      <span class="qj-label">Total</span>
+      <span class="qj-price">{{ bar_total | money if pricing_preview else "--" }}</span>
     </div>
+    <button class="qj-btn qj-btn--outline" type="submit" name="action" value="review">
+      <i class="bi bi-calculator" aria-hidden="true"></i>Review
+    </button>
+    {% if view and not view.has_unavailable %}
+      <button class="qj-btn qj-btn--clay" type="submit" name="action" value="create" data-submit-once>
+        <i class="bi bi-check2-circle" aria-hidden="true"></i>Create
+      </button>
+    {% endif %}
   </div>
 </form>
 {% endblock %}

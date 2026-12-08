@@ -1,4 +1,4 @@
-# Quick Junction -- operations tooling (Milestone 07.2).
+# TAVORA -- operations tooling (Milestone 07.2).
 #
 #   pip install -r requirements-ops.txt
 #

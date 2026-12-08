@@ -30,6 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from app.extensions import db
+from app.utils.paging import MAX_PAGE_SIZE, PAGE_SIZE, Page, coerce_page, paged
 from app.models.order import CancellationActor, Order, OrderItem, OrderSource, OrderStatus
 from app.models.restaurant_table import RestaurantTable, TableStatus
 from app.models.user import Role, User
@@ -38,7 +39,10 @@ from app.services.cart import MAX_QUANTITY_PER_ITEM, MIN_QUANTITY, get_available
 from app.services.errors import ValidationError
 from app.services.inventory import InventoryError, deduct_for_order, shortages
 from app.services.pricing import current_settings, price
-from app.services.tables import is_free_to_seat, release_table_if_idle
+from app.services.tables import ACTIVE_ORDER_STATUSES, is_free_to_seat, release_table_if_idle
+from app.services.access import authorize, authorize_actor
+from app.utils.clock import db_now
+from app.utils.permissions import Permission
 
 MAX_DISTINCT_LINES = 30
 
@@ -155,8 +159,8 @@ def place_staff_order(actor: User, cart: dict[str, int], source=None, table_id=N
     TAKEAWAY only. The order is owned by the acting staff account (walk-in
     guests have no account). Prices, availability, stock, the table lock and
     the seating transition are all ``checkout``'s -- nothing is duplicated."""
-    if actor.role not in (Role.STAFF, Role.ADMIN):
-        raise CheckoutError({"account": ["Only staff can enter orders here."]})
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize(actor, Permission.ORDERS_MANAGE)
     try:
         source = OrderSource(source or "")
     except ValueError:
@@ -164,6 +168,14 @@ def place_staff_order(actor: User, cart: dict[str, int], source=None, table_id=N
     if source not in STAFF_ORDER_SOURCES:
         raise CheckoutError({"source": ["Choose dine-in or takeaway."]})
     return checkout(actor.id, cart, source, table_id, audit=audit)
+
+
+def _authorize_order_owner(user_id: int) -> None:
+    account = db.session.get(User, user_id)
+    if account is None or not account.is_active:
+        raise CheckoutError({"account": ["This account cannot place orders."]})
+    if account.role != Role.CUSTOMER:
+        authorize(account, Permission.ORDERS_MANAGE)
 
 
 def checkout(
@@ -188,6 +200,10 @@ def checkout(
     ``checkout_as_customer``. ``audit(order)`` adds the ORDER_CREATED row in
     the same transaction as the order.
     """
+    # AUTH-009 (O3.1 gap: the shared core checked no role). A customer orders
+    # for itself; any other account must hold orders.manage. An unknown or
+    # inactive account is refused before the cart is even read.
+    _authorize_order_owner(user_id)
     if not cart:
         raise CheckoutError({"cart": ["Your cart is empty."]})
 
@@ -269,6 +285,10 @@ def checkout(
 
 
 def list_orders_for_user(user_id: int) -> list[Order]:
+    """Every order this customer has placed. **Unbounded**: for the small,
+    internally-capped reads (the dashboard's recent-orders panel), never for
+    a page that grows with history -- that is
+    ``list_orders_for_user_page`` (POS-014/NFR-001)."""
     return db.session.query(Order).filter_by(user_id=user_id).order_by(Order.created_at.desc()).all()
 
 
@@ -315,7 +335,11 @@ def allowed_next_statuses(current: OrderStatus) -> list[OrderStatus]:
 
 def list_orders_for_staff() -> list[Order]:
     """Every order, newest first, with items eagerly loaded so the queue's
-    per-order item count does not fire one query per row."""
+    per-order item count does not fire one query per row.
+
+    **Unbounded, and no page uses it any more**: the staff queue is
+    ``list_orders_for_staff_page`` (POS-014). Kept for tests and for callers
+    that genuinely want the whole set on a small database."""
     return (
         db.session.query(Order)
         .options(selectinload(Order.items), selectinload(Order.customer), selectinload(Order.table),
@@ -332,12 +356,23 @@ def get_order_for_staff(order_id: int) -> Order | None:
     return db.session.get(Order, order_id)
 
 
+# The cancellation *category* per global role. The exact account is always
+# recorded too (``cancelled_by_id`` and the audit row), so mapping the DC1
+# roles onto the existing categories loses nothing: an Owner cancels with
+# organization-scoped authority (``admin``), a Branch Manager as branch staff
+# (``staff``). Every role must be listed -- an unmapped one used to raise
+# KeyError (HTTP 500); the test suite pins that the table covers ``Role``.
+CANCELLATION_ACTOR_FOR_ROLE: dict[Role, CancellationActor] = {
+    Role.CUSTOMER: CancellationActor.CUSTOMER,
+    Role.STAFF: CancellationActor.STAFF,
+    Role.MANAGER: CancellationActor.STAFF,
+    Role.ADMIN: CancellationActor.ADMIN,
+    Role.OWNER: CancellationActor.ADMIN,
+}
+
+
 def _actor_for(user: User) -> CancellationActor:
-    return {
-        Role.CUSTOMER: CancellationActor.CUSTOMER,
-        Role.STAFF: CancellationActor.STAFF,
-        Role.ADMIN: CancellationActor.ADMIN,
-    }[user.role]
+    return CANCELLATION_ACTOR_FOR_ROLE[user.role]
 
 
 def _apply_transition(order: Order, from_statuses: frozenset[OrderStatus], new_status: OrderStatus,
@@ -433,6 +468,8 @@ def update_order_status(order: Order, new_status: OrderStatus, *, actor: User | 
     order's money is recalculated here: a status change must never rewrite a
     stored price snapshot.
     """
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize_actor(actor, Permission.ORDERS_MANAGE)
     previous = order.status
     if not is_valid_transition(previous, new_status):
         raise OrderStatusError(
@@ -499,3 +536,306 @@ def coerce_status(raw: str) -> OrderStatus:
         return OrderStatus(raw)
     except ValueError:
         raise OrderStatusError({"status": ["Unknown order status."]})
+
+# --- POS-006: notes, and POS-005: editing an open order --------------------------------
+#
+# **Which statuses may be edited** (the rule D-POS-03 left to this plan,
+# derived from the invariants already in force rather than invented):
+#
+#   PENDING, CONFIRMED, PREPARING  -- editable. The kitchen may already be
+#       cooking, so every edit stamps ``items_changed_at`` and the board
+#       shows the ticket as changed (KITCHEN-005).
+#   READY, SERVED                  -- not editable: the food is out.
+#   COMPLETED, CANCELLED           -- not editable: terminal.
+#
+# **Money.** Editing re-prices the order from the *current* menu for the
+# lines it touches, and recomputes the total with the order's own
+# snapshotted tax rate -- never today's rate, which would silently re-tax a
+# past order. An order that holds money (``amount_settled > 0``) or carries a
+# discount is **refused**: pricing is locked once payment exists (the same
+# rule ``apply_discount`` enforces), and re-pricing underneath a discount or
+# a taken payment is exactly the sort of silent change the financial
+# invariants forbid. Refund first, then edit -- the same order of operations
+# cancellation already requires.
+#
+# **Stock.** Nothing is deducted here: deduction happens once, at completion
+# (INV-004), from whatever lines the order has then. An edit that pushes the
+# order past available stock is refused at completion, as it always was.
+
+EDITABLE_STATUSES = frozenset({OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING})
+MAX_ORDER_NOTE_LENGTH = 500
+MAX_ITEM_NOTE_LENGTH = 255
+
+
+class OrderEditError(ValidationError):
+    pass
+
+
+def _clean_note(raw, *, limit: int, field: str) -> str | None:
+    """A trimmed note, or ``None`` for an empty one. Length-bounded here as
+    well as by the column; the value is escaped at render time."""
+    note = (raw or "").strip()
+    if not note:
+        return None
+    if len(note) > limit:
+        raise OrderEditError({field: [f"Keep the note under {limit} characters."]})
+    return note
+
+
+def can_edit_items(order: Order) -> bool:
+    """Whether POS-005 editing is open for this order *by status and money*.
+    Authorization is separate and belongs to the caller."""
+    return (order.status in EDITABLE_STATUSES
+            and order.amount_settled == 0
+            and order.discount_amount == 0)
+
+
+def _require_editable(order: Order) -> None:
+    if order.status not in EDITABLE_STATUSES:
+        raise OrderEditError({"items": [
+            f"A {order.status.value} order cannot be edited."]})
+    if order.amount_settled > 0:
+        raise OrderEditError({"items": [
+            "This order has been paid. Refund the payment before changing the items."]})
+    if order.discount_amount > 0:
+        raise OrderEditError({"items": [
+            "This order is discounted. Remove the discount before changing the items."]})
+
+
+def set_order_notes(order: Order, raw_notes, *, actor: User, audit=None) -> bool:
+    """POS-006: set (or clear) the whole-order note. Returns False when it is
+    already that. Allowed on any order that is not finished -- a note is not
+    money and not a line, so it is not restricted the way editing is, but
+    there is nothing to tell the kitchen about a finished order."""
+    authorize(actor, Permission.ORDERS_MANAGE)
+    note = _clean_note(raw_notes, limit=MAX_ORDER_NOTE_LENGTH, field="notes")
+    if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
+        raise OrderEditError({"notes": [f"A {order.status.value} order cannot be annotated."]})
+    if order.notes == note:
+        db.session.rollback()
+        return False
+    order.notes = note
+    commit_with(audit, order)
+    return True
+
+
+def set_item_notes(item: OrderItem, raw_notes, *, actor: User, audit=None) -> bool:
+    """POS-006: set (or clear) one line's note."""
+    authorize(actor, Permission.ORDERS_MANAGE)
+    note = _clean_note(raw_notes, limit=MAX_ITEM_NOTE_LENGTH, field="notes")
+    order = db.session.get(Order, item.order_id)
+    if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
+        raise OrderEditError({"notes": [f"A {order.status.value} order cannot be annotated."]})
+    if item.notes == note:
+        db.session.rollback()
+        return False
+    item.notes = note
+    commit_with(audit, order)
+    return True
+
+
+def _reprice(order: Order) -> None:
+    """Recompute subtotal, tax and total from the order's current lines,
+    using the order's **own** snapshotted tax rate. Never reads today's
+    settings: a past order keeps the rate it was placed under (M12)."""
+    subtotal = sum((line.line_total for line in order.items), Decimal("0.00"))
+    tax_amount, total = price(subtotal, order.discount_amount, order.tax_rate)
+    order.subtotal, order.tax_amount, order.total = subtotal, tax_amount, total
+
+
+def add_order_item(order: Order, menu_item_id, raw_quantity, raw_notes=None, *, actor: User,
+                   audit=None) -> OrderItem:
+    """POS-005: add a line to an open order, priced from the current menu.
+
+    The item must be on the public menu now -- the same ``get_available_menu_item``
+    checkout uses -- so a sold-out or withdrawn dish cannot be added. Adding
+    the same dish twice adds to that line's quantity rather than creating a
+    duplicate line, which is what the till expects and what keeps the kitchen
+    ticket readable."""
+    authorize(actor, Permission.ORDERS_MANAGE)
+    locked = db.session.execute(
+        sa.select(Order).where(Order.id == order.id).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one()
+    _require_editable(locked)
+
+    try:
+        menu_item_id = int(menu_item_id)
+    except (TypeError, ValueError):
+        raise OrderEditError({"menu_item_id": ["Choose an item."]})
+    try:
+        quantity = int(raw_quantity)
+    except (TypeError, ValueError):
+        raise OrderEditError({"quantity": ["Enter a whole number."]})
+    if quantity < MIN_QUANTITY or quantity > MAX_QUANTITY_PER_ITEM:
+        raise OrderEditError({"quantity": [
+            f"Quantity must be between {MIN_QUANTITY} and {MAX_QUANTITY_PER_ITEM}."]})
+    note = _clean_note(raw_notes, limit=MAX_ITEM_NOTE_LENGTH, field="notes")
+
+    item = get_available_menu_item(menu_item_id)
+    if item is None:
+        raise OrderEditError({"menu_item_id": ["That item is not available."]})
+
+    existing = next((line for line in locked.items if line.menu_item_id == item.id), None)
+    if existing is not None:
+        if existing.quantity + quantity > MAX_QUANTITY_PER_ITEM:
+            raise OrderEditError({"quantity": [
+                f"That line cannot exceed {MAX_QUANTITY_PER_ITEM}."]})
+        existing.quantity += quantity
+        existing.line_total = (existing.unit_price_snapshot * existing.quantity).quantize(Decimal("0.01"))
+        if note:
+            existing.notes = note
+        line = existing
+    else:
+        if len(locked.items) >= MAX_DISTINCT_LINES:
+            raise OrderEditError({"menu_item_id": [
+                f"An order cannot hold more than {MAX_DISTINCT_LINES} different items."]})
+        line = OrderItem(
+            order_id=locked.id, menu_item_id=item.id, item_name_snapshot=item.name,
+            unit_price_snapshot=item.price, quantity=quantity,
+            line_total=(item.price * quantity).quantize(Decimal("0.01")), notes=note,
+        )
+        db.session.add(line)
+        locked.items.append(line)
+
+    locked.items_changed_at = db_now()
+    _reprice(locked)
+    commit_with(audit, line)
+    return line
+
+
+def remove_order_item(item: OrderItem, *, actor: User, audit=None) -> None:
+    """POS-005: remove a line from an open order. The last line cannot be
+    removed -- an order with no items is not an order; cancel it instead,
+    which is an audited transition with its own rules."""
+    authorize(actor, Permission.ORDERS_MANAGE)
+    locked = db.session.execute(
+        sa.select(Order).where(Order.id == item.order_id).with_for_update().execution_options(
+            populate_existing=True)
+    ).scalar_one()
+    _require_editable(locked)
+    if len(locked.items) <= 1:
+        raise OrderEditError({"items": [
+            "An order must keep at least one item. Cancel the order instead."]})
+
+    removed = {"menu_item_id": item.menu_item_id, "name": item.item_name_snapshot,
+               "quantity": item.quantity, "line_total": str(item.line_total)}
+    locked.items.remove(item)
+    db.session.delete(item)
+    db.session.flush()
+    locked.items_changed_at = db_now()
+    _reprice(locked)
+    commit_with(audit, removed)
+
+
+def change_item_quantity(item: OrderItem, raw_quantity, *, actor: User, audit=None) -> OrderItem:
+    """POS-005: set a line's quantity. Zero is not a quantity -- use
+    ``remove_order_item``, so removal is always the explicit, audited act."""
+    authorize(actor, Permission.ORDERS_MANAGE)
+    locked = db.session.execute(
+        sa.select(Order).where(Order.id == item.order_id).with_for_update().execution_options(
+            populate_existing=True)
+    ).scalar_one()
+    _require_editable(locked)
+    try:
+        quantity = int(raw_quantity)
+    except (TypeError, ValueError):
+        raise OrderEditError({"quantity": ["Enter a whole number."]})
+    if quantity < MIN_QUANTITY or quantity > MAX_QUANTITY_PER_ITEM:
+        raise OrderEditError({"quantity": [
+            f"Quantity must be between {MIN_QUANTITY} and {MAX_QUANTITY_PER_ITEM}."]})
+    if quantity == item.quantity:
+        db.session.rollback()
+        return item
+    item.quantity = quantity
+    item.line_total = (item.unit_price_snapshot * quantity).quantize(Decimal("0.01"))
+    locked.items_changed_at = db_now()
+    _reprice(locked)
+    commit_with(audit, item)
+    return item
+
+
+def get_order_item(order_id: int, item_id: int) -> OrderItem | None:
+    """A line of *this* order, or None -- the ownership filter in the query,
+    as everywhere else, so a line id from another order is a 404 and not a
+    cross-order edit."""
+    return db.session.execute(
+        sa.select(OrderItem).where(OrderItem.id == item_id, OrderItem.order_id == order_id)
+    ).scalar_one_or_none()
+
+# --- POS-014 / NFR-001: bounded, paged order lists --------------------------------------
+#
+# Both list queries used to return **every** row -- every order ever placed
+# for the staff queue, every order a customer ever made for their history --
+# with eager loads attached. That is the unbounded per-page query NFR-001
+# forbids a milestone from introducing and this one removes: each page now
+# asks for one page plus one row, and the extra row is what tells the page
+# there is another one (no second COUNT(*) query).
+
+# Paging lives in app/utils/paging.py: the admin lists (ADMIN-017) need
+# exactly this contract, and one implementation is better than two.
+_paged = paged
+
+
+# The queue's filters. ``active`` is the one staff need most -- everything
+# still on the floor -- and is the default, so the page a cook opens shows
+# work rather than history.
+QUEUE_FILTERS = {
+    "active": ACTIVE_ORDER_STATUSES,
+    "unpaid": None,          # handled below: completed orders that still owe
+    "all": None,
+}
+
+
+def list_orders_for_staff_page(page: int = 1, *, status: str | None = None, table_id: int | None = None,
+                               query_text: str | None = None, page_size: int = PAGE_SIZE) -> Page:
+    """POS-014: one page of the staff queue, newest first.
+
+    ``status`` is one of ``QUEUE_FILTERS`` or a single ``OrderStatus``
+    value; anything else is ignored rather than queried. ``query_text``
+    matches an order number (``#12`` or ``12``) -- the way staff actually
+    look one up at the till."""
+    selected = (status or "active").strip()
+    query = (
+        db.session.query(Order)
+        .options(selectinload(Order.items), selectinload(Order.customer), selectinload(Order.table),
+                 selectinload(Order.payment))
+    )
+    filters: dict = {}
+    if selected in QUEUE_FILTERS:
+        if selected == "active":
+            query = query.filter(Order.status.in_(ACTIVE_ORDER_STATUSES))
+        elif selected == "unpaid":
+            # FIN-005: completed orders that still owe money -- the list a
+            # manager chases at the end of a shift.
+            query = query.filter(Order.status == OrderStatus.COMPLETED, Order.amount_settled < Order.total)
+        filters["status"] = selected
+    else:
+        try:
+            filters["status"] = OrderStatus(selected).value
+            query = query.filter(Order.status == OrderStatus(selected))
+        except ValueError:
+            filters["status"] = "active"
+            query = query.filter(Order.status.in_(ACTIVE_ORDER_STATUSES))
+    if table_id is not None:
+        query = query.filter(Order.table_id == table_id)
+        filters["table_id"] = table_id
+    number = (query_text or "").strip().lstrip("#")
+    if number:
+        filters["q"] = (query_text or "").strip()
+        if number.isdigit():
+            query = query.filter(Order.id == int(number))
+        else:
+            query = query.filter(sa.false())     # not an order number: no match, not an error
+    query = query.order_by(Order.created_at.desc(), Order.id.desc())
+    return _paged(query, page, page_size, filters)
+
+
+def list_orders_for_user_page(user_id: int, page: int = 1, *, page_size: int = PAGE_SIZE) -> Page:
+    """CUST-012 / NFR-001: one page of a customer's own order history. The
+    ownership filter stays in the query, as it always was."""
+    query = (
+        db.session.query(Order)
+        .filter_by(user_id=user_id)
+        .order_by(Order.created_at.desc(), Order.id.desc())
+    )
+    return _paged(query, page, page_size, {})

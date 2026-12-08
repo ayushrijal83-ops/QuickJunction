@@ -1,0 +1,339 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TAVORA — responsive harness</title>
+<!--
+  Frames a page from the snapshot at an exact CSS viewport width.
+
+  Why an iframe: the browser window in this environment cannot be resized
+  (resize_window reports success and innerWidth stays at the screen width),
+  so 390 / 768 / 1024 / 1440 / 1920 are unreachable as real windows. An
+  iframe of width W gives the framed document a genuine W-pixel layout
+  viewport -- @media, container queries, flex and grid all resolve exactly
+  as they would on a device of that width.
+
+  The frame is CSS-scaled only so a 1920 stage fits a 1280 screen. A
+  transform does not change the framed document's viewport, so every
+  measurement below is taken at the true width; only the picture shrinks.
+
+  The pages framed here are a STATIC SNAPSHOT of the real application's
+  own rendered HTML plus the real app/static tree. The live application
+  still sends frame-ancestors 'none' and X-Frame-Options: DENY, and
+  nothing here relaxes them.
+-->
+<style>
+  :root { --bar: 46px; color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; background: #15171b; color: #e8e8ea; }
+  #chrome {
+    position: fixed; inset: 0 0 auto 0; height: var(--bar); z-index: 10;
+    display: flex; gap: 8px; align-items: center; padding: 0 10px;
+    background: #22252b; border-bottom: 1px solid #343842;
+  }
+  select, button { font: inherit; padding: 3px 6px; background: #2e323a; color: #e8e8ea; border: 1px solid #434855; border-radius: 4px; }
+  #meta { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .85; }
+  #stage { position: absolute; inset: var(--bar) 0 0 0; overflow: auto; background: #0e1013; }
+  #frame { border: 0; display: block; background: #fff; transform-origin: top left; }
+  .bad { color: #ff8a80; }
+  .ok { color: #8ce99a; }
+</style>
+
+<div id="chrome">
+  <select id="page"></select>
+  <select id="width"></select>
+  <select id="theme"><option value="light">light</option><option value="dark">dark</option></select>
+  <label><input type="checkbox" id="fit" checked> fit</label>
+  <span id="meta">loading…</span>
+</div>
+<div id="stage"><iframe id="frame" title="framed page"></iframe></div>
+
+<script>
+// Device heights that go with each width, so vh units and sticky behaviour
+// are plausible rather than arbitrary.
+const WIDTHS = { 390: 844, 768: 1024, 1024: 768, 1440: 900, 1920: 1080 };
+const $ = (id) => document.getElementById(id);
+const BUST = String(Date.now());   // one per harness load; see load()
+let MANIFEST = {};
+
+async function boot() {
+  // Loaded with the same cache-busting token as the stylesheets, so an
+  // edited probe is never measured from the browser cache.
+  await new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'a11y_probe.js?bust=' + BUST;
+    s.onload = res; s.onerror = rej;
+    document.head.append(s);
+  });
+  MANIFEST = await (await fetch('manifest.json')).json();
+  for (const key of Object.keys(MANIFEST)) {
+    $('page').append(new Option(key, key));
+  }
+  for (const w of Object.keys(WIDTHS)) $('width').append(new Option(w + 'px', w));
+  $('width').value = '390';
+  ['page', 'width', 'theme', 'fit'].forEach((id) => $(id).addEventListener('change', show));
+  show();
+}
+
+function frameFor(width) {
+  const f = $('frame');
+  const h = WIDTHS[width] || 900;
+  f.style.width = width + 'px';
+  f.style.height = h + 'px';
+  const avail = $('stage').clientWidth - 2;
+  const scale = $('fit').checked ? Math.min(1, avail / width) : 1;
+  f.style.transform = 'scale(' + scale + ')';
+  // The scaled frame no longer reserves its own layout box, so the stage
+  // is told how much room the picture actually needs.
+  $('stage').style.minHeight = (h * scale + 4) + 'px';
+  return { f, h, scale };
+}
+
+function load(key, width, theme) {
+  const { f } = frameFor(width);
+  return new Promise((resolve) => {
+    f.onload = () => {
+      try {
+        const d = f.contentDocument;
+        // theme.js in the snapshot reads this origin's localStorage; the
+        // attribute is set directly so the choice is unambiguous.
+        // Freeze motion BEFORE the theme is switched. The design system
+        // transitions `color` on links, buttons and surfaces, so flipping
+        // the palette animates every one of them. Sampling mid-animation
+        // returned interpolated colours -- champagne drifting toward the
+        // light-theme brand -- which read as contrast failures on pages
+        // that screenshot perfectly. This is the measurement being wrong,
+        // not the page: a real visitor sees the transition finish.
+        const freeze = d.createElement('style');
+        freeze.textContent =
+          '*, *::before, *::after { transition: none !important; ' +
+          'animation: none !important; scroll-behavior: auto !important; }';
+        d.head.append(freeze);
+
+        d.documentElement.setAttribute('data-bs-theme', theme);
+        // Nothing is swapped here on purpose. Rewriting the stylesheet
+        // hrefs to bust the cache raced the style recalculation: a `load`
+        // event on a <link> does not mean the sheet is in effect, and the
+        // nav came back as dark-theme ink on a light page in roughly one
+        // run in two. The snapshot stamps each build's assets with their
+        // own `?v=` instead, so the cache is handled at snapshot time and
+        // the sheets here are simply the ones the document parsed with.
+        //
+        // What is still worth waiting for is the design system actually
+        // being applied, which its own sentinel token reports.
+        // Three conditions, because the sentinel alone was not enough:
+        // the design system must be applied, the theme attribute must be
+        // the one asked for, and the painted result must stop changing.
+        // The last is what actually catches it -- a page measured one
+        // frame early reported the customer DARK ink on a light page,
+        // which looked exactly like a real contrast defect.
+        const fingerprint = () => {
+          const cw = f.contentWindow, cs = cw.getComputedStyle(d.body);
+          const link = d.querySelector('.qj-topnav .nav-link, .qj-sidebar a, a');
+          return [
+            cs.backgroundColor, cs.color,
+            link ? cw.getComputedStyle(link).color : '',
+            cw.getComputedStyle(d.documentElement).getPropertyValue('--qj-design-system').trim(),
+            d.documentElement.getAttribute('data-bs-theme')
+          ].join('|');
+        };
+        // Polled on a timer rather than requestAnimationFrame: two rAFs
+        // still returned pre-recalculation colours often enough that a
+        // sweep invented contrast failures on pages that screenshot
+        // perfectly. A short wall-clock gap between samples is what
+        // actually makes the reading reproducible.
+        let last = null;
+        const settle = (tries) => {
+          let now;
+          try { now = fingerprint(); } catch (e) { resolve(f); return; }
+          const applied = now.includes('"qj-ui"') && now.endsWith('|' + theme);
+          if ((applied && now === last) || tries <= 0) { resolve(f); return; }
+          last = now;
+          setTimeout(() => settle(tries - 1), 30);
+        };
+        setTimeout(() => settle(40), 30);
+      } catch (e) { resolve(f); }
+    };
+    f.src = MANIFEST[key].file + '?t=' + Date.now();
+  });
+}
+
+// ---- measurement -------------------------------------------------------
+// Everything here reads the framed document at its TRUE width. The CSS
+// transform on the host side does not enter these numbers.
+function audit(win, width) {
+  const d = win.document, de = d.documentElement;
+  const report = { overflowPx: de.scrollWidth - de.clientWidth, offenders: [], tinyTargets: [], clipped: [], covered: [] };
+  const name = (el) => el.tagName.toLowerCase() +
+    (el.id ? '#' + el.id : '') +
+    (el.className && typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
+
+  const vw = de.clientWidth;
+
+  // One getComputedStyle per element for the whole audit; the ancestor
+  // walk below would otherwise re-read the same parents thousands of
+  // times and make a 490-combination sweep unusably slow.
+  const styles = new Map();
+  const styleOf = (el) => {
+    let s = styles.get(el);
+    if (!s) { s = win.getComputedStyle(el); styles.set(el, s); }
+    return s;
+  };
+
+  // True when some ancestor already clips or scrolls this element, so what
+  // sticks out is cropped on purpose (a hero photograph bled past its
+  // frame) rather than pushing the page sideways. Memoised, so each
+  // element's chain is walked at most once.
+  const clipMemo = new Map();
+  const clippedByAncestor = (el) => {
+    const p = el.parentElement;
+    if (!p || p === d.documentElement || p === d.body) return false;
+    if (clipMemo.has(p)) return clipMemo.get(p);
+    const o = styleOf(p).overflowX;
+    const res = (o === 'hidden' || o === 'clip' || o === 'auto' || o === 'scroll') || clippedByAncestor(p);
+    clipMemo.set(p, res);
+    return res;
+  };
+
+  for (const el of d.querySelectorAll('body *')) {
+    const cs = styleOf(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+
+    // Collected here rather than in a second full pass over the document.
+    if (cs.position === 'fixed' && r.top >= 0 && r.bottom <= de.clientHeight + 1) {
+      report.covered.push({ el: name(el), top: Math.round(r.top), h: Math.round(r.height) });
+    }
+
+    // Horizontal spill past the viewport. Reported only for the element
+    // nearest the leaf, so one overflowing child is not reported once per
+    // ancestor as well, and only when nothing above it clips.
+    if ((r.right > vw + 1 || r.left < -1) && cs.position !== 'fixed' && !clippedByAncestor(el)) {
+      const kidSpills = [...el.children].some((c) => {
+        const cr = c.getBoundingClientRect();
+        return cr.right > vw + 1 || cr.left < -1;
+      });
+      if (!kidSpills) {
+        report.offenders.push({ el: name(el), left: Math.round(r.left), right: Math.round(r.right), vw });
+      }
+    }
+
+    // Text cut off with no ellipsis and no way to scroll to it -- the case
+    // where a label or a cell silently loses characters. A box that merely
+    // holds a wider child (a Bootstrap .row and its negative gutter) is not
+    // that, so only elements whose own text is the overflow are reported.
+    const clips = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
+    const ownText = el.children.length === 0 && (el.textContent || '').trim().length > 0;
+    // `.visually-hidden` is a 1px clipped box on purpose -- it is how the
+    // text reaches a screen reader without being painted.
+    const srOnly = el.clientWidth <= 1 || el.closest('.visually-hidden, .visually-hidden-focusable');
+    if (clips && ownText && !srOnly && el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') {
+      report.clipped.push({ el: name(el), scrollW: el.scrollWidth, clientW: el.clientWidth,
+                            txt: (el.textContent || '').trim().slice(0, 40) });
+    }
+
+    // A table whose columns do not fit and that nothing lets the reader
+    // scroll: the rows to the right are simply unreachable.
+    if (el.tagName === 'TABLE' && el.scrollWidth > el.clientWidth + 1) {
+      const p = el.parentElement;
+      const po = p ? win.getComputedStyle(p).overflowX : 'visible';
+      if (po !== 'auto' && po !== 'scroll') {
+        report.clipped.push({ el: name(el), scrollW: el.scrollWidth, clientW: el.clientWidth, txt: '(table, no scroller)' });
+      }
+    }
+  }
+
+  // Touch targets, checked only where a finger is the pointer. Anything
+  // inside a `.visually-hidden` wrapper is not a target at all.
+  if (width <= 768) {
+    for (const el of d.querySelectorAll('a[href], button, input:not([type=hidden]), select, [role=button]')) {
+      const cs = styleOf(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (el.closest('.visually-hidden, .visually-hidden-focusable')) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (r.height < 40 || r.width < 24) {
+        report.tinyTargets.push({ el: name(el), w: Math.round(r.width), h: Math.round(r.height),
+                                  txt: (el.textContent || '').trim().slice(0, 24) });
+      }
+    }
+  }
+  return report;
+}
+
+async function show() {
+  const key = $('page').value, width = +$('width').value, theme = $('theme').value;
+  const f = await load(key, width, theme);
+  let r = {};
+  try { r = audit(f.contentWindow, width); } catch (e) { r = { error: String(e) }; }
+  const bad = (r.overflowPx > 0) || (r.offenders || []).length || (r.clipped || []).length;
+  $('meta').className = bad ? 'bad' : 'ok';
+  $('meta').textContent = key + ' @ ' + width + ' ' + theme +
+    ' — overflow ' + r.overflowPx + 'px, ' + (r.offenders || []).length + ' spill, ' +
+    (r.clipped || []).length + ' clipped, ' + (r.tinyTargets || []).length + ' small targets';
+  window.lastReport = r;
+}
+
+// Full sweep: every page, every width, both themes. Returns only what is
+// wrong, so a clean sweep is a short answer.
+window.sweep = async function (widths, themes, pages) {
+  widths = widths || Object.keys(WIDTHS).map(Number);
+  themes = themes || ['light', 'dark'];
+  pages = pages || Object.keys(MANIFEST);
+  const findings = [];
+  let checked = 0;
+  for (const key of pages) {
+    for (const width of widths) {
+      for (const theme of themes) {
+        const f = await load(key, width, theme);
+        let r;
+        try { r = audit(f.contentWindow, width); } catch (e) { r = { error: String(e) }; }
+        checked++;
+        if (r.error || r.overflowPx > 0 || r.offenders.length || r.clipped.length || r.tinyTargets.length) {
+          findings.push({ page: key, width, theme, overflowPx: r.overflowPx,
+                          offenders: r.offenders, clipped: r.clipped,
+                          tinyTargets: r.tinyTargets, error: r.error });
+        }
+      }
+    }
+  }
+  return { checked, cleanCombos: checked - findings.length, findings };
+};
+
+// Accessibility sweep. One width (a11y findings are not width-dependent
+// except for contrast, which is theme-dependent), both themes.
+window.a11ySweep = async function (width, themes, pages) {
+  width = width || 1280;
+  themes = themes || ['light', 'dark'];
+  pages = pages || Object.keys(MANIFEST);
+  const byRule = {}, byPage = {};
+  let checked = 0;
+  for (const key of pages) {
+    for (const theme of themes) {
+      const f = await load(key, width, theme);
+      let r;
+      try { r = a11yAudit(f.contentWindow); } catch (e) { r = { findings: [{ rule: 'probe-error', impact: 'serious', el: '', detail: String(e) }] }; }
+      checked++;
+      for (const x of r.findings) {
+        const k = x.rule;
+        byRule[k] = byRule[k] || { rule: k, impact: x.impact, n: 0, pages: new Set(), examples: [] };
+        byRule[k].n++;
+        byRule[k].pages.add(key);
+        if (byRule[k].examples.length < 4) byRule[k].examples.push(key + '[' + theme + '] ' + x.el + ' — ' + x.detail);
+        byPage[key] = byPage[key] || {};
+        byPage[key][k] = (byPage[key][k] || 0) + 1;
+      }
+    }
+  }
+  return {
+    checked,
+    rules: Object.values(byRule)
+      .map((r) => ({ rule: r.rule, impact: r.impact, hits: r.n, pages: r.pages.size, examples: r.examples }))
+      .sort((a, b) => b.hits - a.hits),
+    byPage
+  };
+};
+
+boot();
+</script>

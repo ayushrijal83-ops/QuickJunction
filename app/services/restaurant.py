@@ -18,7 +18,7 @@ from flask import g
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.extensions import db
-from app.models.enums import Locale
+from app.models.enums import Locale, ReceiptPaperWidth
 from app.models.restaurant_profile import (
     ADDRESS_MAX,
     DEFAULT_RESTAURANT_NAME,
@@ -31,12 +31,15 @@ from app.models.restaurant_profile import (
 )
 from app.models.user import Role, User
 from app.services.audit import commit_with
+from app.services.receipt import DEFAULT_WIDTH
 from app.services.errors import ValidationError
+from app.services.access import authorize, authorize_actor
+from app.utils.permissions import Permission
 
 logger = logging.getLogger(__name__)
 
 _PHONE = re.compile(r"^[0-9+()\- ]{6,32}$")
-_FIELDS = ("name", "tagline", "address", "phone", "email", "default_locale")
+_FIELDS = ("name", "tagline", "address", "phone", "email", "default_locale", "receipt_paper_width")
 
 
 class RestaurantError(ValidationError):
@@ -44,7 +47,10 @@ class RestaurantError(ValidationError):
 
 
 def _default_profile() -> RestaurantProfile:
-    return RestaurantProfile(id=PROFILE_ID, name=DEFAULT_RESTAURANT_NAME, default_locale=Locale.EN)
+    # D-POS-02: 80 mm here too, so a database whose profile row is missing
+    # prints on the same paper as one whose row has never been edited.
+    return RestaurantProfile(id=PROFILE_ID, name=DEFAULT_RESTAURANT_NAME, default_locale=Locale.EN,
+                             receipt_paper_width=DEFAULT_WIDTH)
 
 
 def get_restaurant() -> RestaurantProfile:
@@ -67,6 +73,7 @@ class RestaurantInput:
     phone: str | None
     email: str | None
     default_locale: str | None
+    receipt_paper_width: str | None
 
 
 def _clean(data: RestaurantInput) -> dict:
@@ -100,6 +107,13 @@ def _clean(data: RestaurantInput) -> dict:
         values["default_locale"] = Locale(data.default_locale)
     except ValueError:
         errors["default_locale"] = ["Choose a supported language."]
+    # D-POS-02. Validated here as well as in the form because the service
+    # authorizes and validates its own input (AUTH-009): a caller that
+    # bypasses the form cannot store a width the stylesheet has no layout for.
+    try:
+        values["receipt_paper_width"] = ReceiptPaperWidth(data.receipt_paper_width)
+    except ValueError:
+        errors["receipt_paper_width"] = ["Choose a supported receipt paper width."]
     if errors:
         raise RestaurantError(errors)
     return values
@@ -109,15 +123,15 @@ def update_restaurant(actor: User, data: RestaurantInput, *, audit=None) -> dict
     """Save the profile. Returns ``{field: {"from", "to"}}`` for the fields
     that changed (empty when nothing did -- then nothing is written or
     audited). ``audit(changed)`` adds the audit row in the same transaction."""
-    if actor.role != Role.ADMIN:
-        raise RestaurantError({"restaurant": ["Only an administrator can change the restaurant profile."]})
+    # AUTH-009: the service authorizes its actor itself (route bypass resistance).
+    authorize(actor, Permission.BRANCH_PROFILE_MANAGE)
     values = _clean(data)
 
     row = db.session.get(RestaurantProfile, PROFILE_ID)
     current = row or _default_profile()
 
     def plain(value):
-        return value.value if isinstance(value, Locale) else value
+        return value.value if isinstance(value, (Locale, ReceiptPaperWidth)) else value
 
     changed = {f: {"from": plain(getattr(current, f)), "to": plain(values[f])}
                for f in _FIELDS if getattr(current, f) != values[f]}

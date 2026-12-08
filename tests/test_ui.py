@@ -37,7 +37,7 @@ def test_homepage_exists_and_is_public(client, db):
     resp = client.get("/")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "Quick Junction" in body
+    assert "TAVORA" in body
     assert "Paneer Tikka" in body  # available item previewed
 
 

@@ -12,7 +12,9 @@
 <div class="row g-3 mb-3 qj-reveal qj-reveal-2">
   {{ kpi("Today's net sales", today.totals.net | money, today.totals.orders ~ " completed", url_for('reports.sales', range='today'), "accent", "cash-coin") }}
   {{ kpi("This month", month.net | money, month.orders ~ " completed", url_for('reports.sales'), "", "calendar3") }}
-  {{ kpi("Collected today", today.totals.collected | money, today.totals.paid ~ " paid · " ~ today.unpaid_completed ~ " unpaid",
+  {{ kpi("Collected today", today.totals.collected | money,
+         today.totals.paid ~ " paid · " ~ (today.outstanding_completed | money) ~ " still due"
+         if today.unpaid_completed else today.totals.paid ~ " paid · all settled",
          url_for('admin_views.payments'), "warn" if today.unpaid_completed else "", "wallet2") }}
   {{ kpi("Average order", today.totals.average | money, "completed orders today", url_for('reports.sales', range='today'), "", "receipt-cutoff") }}
 </div>
@@ -87,10 +89,12 @@
   <span class="qj-eyebrow me-2">Manage</span>
   {{ action("Sales reports", url_for('reports.sales'), icon="graph-up-arrow") }}
   {{ action("Payments & refunds", url_for('admin_views.payments'), icon="credit-card") }}
-  {{ action("Menu & recipes", url_for('admin_menu.menu_list'), icon="journal-text") }}
-  {{ action("Settings", url_for('admin_settings.pricing'), icon="sliders") }}
-  {{ action("Audit log", url_for('admin_views.audit'), icon="shield-check") }}
-  <a class="btn btn-sm {{ 'btn-primary' if pending_staff else 'btn-outline-secondary' }}" href="{{ url_for('admin_staff.staff_list') }}"><i class="bi bi-people me-1" aria-hidden="true"></i>Staff accounts: {{ pending_staff }} pending</a>
+  {# INT-002: the business view is shared by Owner, Admin and Branch Manager;
+     each shortcut shows only to an account whose permissions open it. #}
+  {% if can("menu.manage") %}{{ action("Menu & recipes", url_for('admin_menu.menu_list'), icon="journal-text") }}{% endif %}
+  {% if can("settings.pricing.manage") %}{{ action("Settings", url_for('admin_settings.pricing'), icon="sliders") }}{% endif %}
+  {% if can("audit.view") %}{{ action("Audit log", url_for('admin_views.audit'), icon="shield-check") }}{% endif %}
+  {% if can("accounts.manage") %}<a class="btn btn-sm {{ 'btn-primary' if pending_staff else 'btn-outline-secondary' }}" href="{{ url_for('admin_staff.staff_list') }}"><i class="bi bi-people me-1" aria-hidden="true"></i>Staff accounts: {{ pending_staff }} pending</a>{% endif %}
 </div>
 <h2 class="qj-eyebrow mb-2">Operations</h2>
 {% endblock %}

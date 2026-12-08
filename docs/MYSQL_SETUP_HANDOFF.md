@@ -1,4 +1,15 @@
-# Quick Junction — MySQL Database Setup & Handover Guide
+# Quick Junction — MySQL Database Setup & Handover Guide
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
+
+> **Dated record (INT-005, reviewed 2026-11-20).** This document records the
+> state of the project when it was written. Migration heads, revision counts,
+> test figures and feature lists in it are historical; the head is now `b7d1f4a9c382`
+> (25 revisions) and `docs/STATUS.md` is the current-state document. Nothing
+> here has been rewritten, so that the record of what was true at the time
+> survives.
+
 
 **Audience:** a developer who has just received the Quick Junction project and has a
 completely fresh Windows machine.
@@ -1987,7 +1998,10 @@ Measured on 2026-08-20 against this exact commit:
 ```
 
 The 12 warnings are all the same one, a `DeprecationWarning` about `get_engine` in
-`migrations/env.py`. It is harmless.
+`migrations/env.py`. It was harmless, and it is **gone as of DC17
+(2026-11-21)**: `migrations/env.py` now prefers `db.engine`, and two tests
+in `tests/test_migrations.py` fail if the deprecated path comes back. This
+section is a 2026-08-20 measurement and is left as that record.
 
 > **Older counts in other documents are out of date.** `README.md` §12 says 221 tests
 > and `HANDOFF.md` says 378. The measured figure at this commit is **420**. If you are

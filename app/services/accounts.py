@@ -31,6 +31,10 @@ Every change and its audit row commit together (``commit_with``, M2).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+from decimal import Decimal
+
 import hashlib
 import secrets
 from datetime import timedelta
@@ -43,12 +47,21 @@ from app.extensions import db
 from app.models.account_token import AccountToken, TokenPurpose
 from app.models.user import Role, User
 from app.services.audit import commit_with
-from app.services.auth import RegistrationInput, _password_errors, identity_errors
+from app.services.auth import (
+    USERNAME_PATTERN,
+    RegistrationInput,
+    _password_errors,
+    identity_errors,
+    normalize_email,
+    normalize_username,
+)
 from app.services.errors import ValidationError
 from app.services.installation import InstallationIdentityError
 from app.services.organization import enroll_new_account, local_organization_and_branch, mirror
 from app.utils.clock import db_now
 from app.utils.security import PASSWORD_MAX_LENGTH, hash_password, verify_password
+from app.services.access import authorize, authorize_actor, authorize_target
+from app.utils.permissions import Permission
 
 
 class AccountError(ValidationError):
@@ -73,9 +86,19 @@ def _digest(raw_code: str) -> str:
     return hashlib.sha256(raw_code.strip().encode("utf-8")).hexdigest()
 
 
-def _require_admin(actor: User) -> None:
-    if actor.role != Role.ADMIN:
-        raise AccountError({"account": ["Only an administrator can do that."]})
+def _require_on(actor: User, permission: Permission, target: User) -> None:
+    """AUTH-012: ``_require`` plus the approved target rules -- R1 (an Admin
+    never acts on the Owner), R2/R3 (Admin on Admin only while no Owner
+    exists; then only the Owner) and D-AUTH-09 (no one manages their own
+    account through these permissions). ``app.services.access``."""
+    authorize_target(actor, permission, target)
+
+
+def _require(actor: User, permission: Permission) -> None:
+    """AUTH-009: the account services authorize from the resolved membership
+    context. Replaces the O3.1 ``_require_admin``, which checked
+    ``actor.role`` only -- not that the actor was active (an O3.1 gap)."""
+    authorize(actor, permission)
 
 
 def _void_open_codes(user_id: int, purpose: TokenPurpose | None = None) -> None:
@@ -127,7 +150,7 @@ def invite_staff(actor: User, raw_username: str | None, raw_email: str | None, *
     are immediately discarded, so nobody -- the admin included -- knows a
     password for it. The role is fixed here; nothing in the request names one.
     """
-    _require_admin(actor)
+    _require(actor, Permission.ORGANIZATION_MEMBERS_MANAGE)
     username, email, errors = identity_errors(raw_username, raw_email)
     if errors:
         raise AccountError(errors)
@@ -163,9 +186,10 @@ def issue_password_reset(actor: User, target: User, *, audit=None) -> str:
     """Issue a reset code for ``target`` and end its sessions now: a reset is
     often prompted by a suspected compromise. The old password keeps working
     until the code is redeemed (deactivate the account to lock it out)."""
-    _require_admin(actor)
+    _require(actor, Permission.ACCOUNTS_MANAGE)
     if target.id == actor.id:
         raise AccountError({"account": ["Use Change password for your own account."]})
+    _require_on(actor, Permission.ACCOUNTS_MANAGE, target)
     if not target.is_active:
         raise AccountError({"account": [f"{target.username} is deactivated. Activate the account first."]})
     target.session_version = (target.session_version or 0) + 1
@@ -244,9 +268,10 @@ def set_active(actor: User, target: User, active: bool, *, audit=None) -> bool:
 
     Deactivation ends every session now (``session_version``) and voids open
     codes. An admin cannot deactivate themselves, nor the last active admin."""
-    _require_admin(actor)
+    _require(actor, Permission.ACCOUNTS_MANAGE)
     if not active and target.id == actor.id:
         raise AccountError({"account": ["You cannot deactivate your own account."]})
+    _require_on(actor, Permission.ACCOUNTS_MANAGE, target)
     if not active and target.role == Role.ADMIN:
         _ensure_another_admin_stays(target)
     if target.is_active == active:
@@ -256,6 +281,29 @@ def set_active(actor: User, target: User, active: bool, *, audit=None) -> bool:
     if not active:
         target.session_version = (target.session_version or 0) + 1
         _void_open_codes(target.id)
+    commit_with(audit, target)
+    return True
+
+
+def set_staff_approval(actor: User, target: User, approved: bool, *, audit=None) -> bool:
+    """Approve or revoke a STAFF account's access. Returns False if nothing
+    changed (nothing written, nothing audited).
+
+    AUTH-009 (O3.1 gap ``test_gap_staff_approval_has_no_service_function``):
+    the route used to write ``staff_approved`` itself, so nothing below the
+    route could refuse it. Requires ``accounts.manage``; only a STAFF account
+    can be the target -- never a customer, manager, admin or owner. A
+    revocation takes effect on the target's next request, because
+    ``get_current_user`` re-reads ``staff_approved`` every time.
+    ``audit(target)`` adds the audit row in the same transaction."""
+    _require(actor, Permission.ACCOUNTS_MANAGE)
+    if target.role != Role.STAFF:
+        raise AccountError({"account": ["Only a staff account can be approved or revoked here."]})
+    _require_on(actor, Permission.ACCOUNTS_MANAGE, target)
+    if target.staff_approved == approved:
+        db.session.rollback()
+        return False
+    target.staff_approved = approved
     commit_with(audit, target)
     return True
 
@@ -275,3 +323,134 @@ def open_invitation_user_ids() -> set[int]:
     return set(db.session.scalars(sa.select(AccountToken.user_id).where(
         AccountToken.purpose == TokenPurpose.STAFF_INVITE, AccountToken.used_at.is_(None),
         AccountToken.expires_at > db_now())))
+
+# --- CUST-003: a customer edits their own details -------------------------------------
+#
+# Only the two identity fields the account actually has (username and email)
+# (username and email). **The role is not editable here and is never read
+# from the request**: this function changes the signed-in account and nothing
+# else, so there is no target to escalate against. Uniqueness, pattern and
+# syntax use the very same checks registration does (``identity_errors``), so
+# the two paths cannot diverge; the database's unique indexes remain the
+# backstop against the race between the check and the update.
+
+EDITABLE_PROFILE_FIELDS = ("username", "email")
+
+
+def update_own_profile(user: User, raw_username, raw_email, *, audit=None) -> dict:
+    """Update ``user``'s own details. Returns ``{field: {"from", "to"}}`` for
+    what changed (empty when nothing did -- then nothing is written or
+    audited). Raises ``AccountError``."""
+    username = normalize_username(raw_username or "")
+    email = normalize_email((raw_email or "").strip())
+    errors: dict[str, list[str]] = {}
+
+    # The same validation registration applies -- but a duplicate check must
+    # ignore this account's own current values, or saving an unchanged form
+    # would report the account as a duplicate of itself.
+    if not USERNAME_PATTERN.fullmatch((raw_username or "").strip()):
+        errors["username"] = ["Username must be 3-32 characters: letters, digits or underscores."]
+    from email_validator import EmailNotValidError, validate_email
+
+    try:
+        if len(email) > 255:
+            raise EmailNotValidError("too long")
+        validate_email(email, check_deliverability=False)
+    except EmailNotValidError:
+        errors["email"] = ["Enter a valid email address."]
+    if username != user.username and db.session.query(User.id).filter_by(username=username).first() is not None:
+        errors.setdefault("username", []).append("That username is already taken.")
+    if email != user.email and db.session.query(User.id).filter_by(email=email).first() is not None:
+        errors.setdefault("email", []).append("That email is already registered.")
+
+    if errors:
+        raise AccountError(errors)
+
+    changed: dict[str, dict] = {}
+    if username != user.username:
+        changed["username"] = {"from": user.username, "to": username}
+        user.username = username
+    if email != user.email:
+        changed["email"] = {"from": user.email, "to": email}
+        user.email = email
+    if not changed:
+        db.session.rollback()
+        return {}
+    try:
+        commit_with(audit, changed)
+    except IntegrityError:
+        # The unique indexes, hit by a concurrent registration or edit
+        # between the checks above and this update.
+        db.session.rollback()
+        raise AccountError({"_general": ["Those details were just taken. Please try again."]})
+    return changed
+
+# --- ADMIN-005: finding a customer, and seeing everything about them --------------------
+
+
+def search_accounts(role: Role | None = None, query_text: str | None = None) -> list[User]:
+    """Accounts, optionally narrowed by role and by a search over username
+    and email. The search is a plain substring match with ``%`` and ``_``
+    escaped, so an admin's characters are literal and cannot widen it."""
+    query = db.session.query(User)
+    if role is not None:
+        query = query.filter(User.role == role)
+    term = (query_text or "").strip()
+    if term:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        query = query.filter(sa.or_(User.username.ilike(pattern, escape="\\"),
+                                    User.email.ilike(pattern, escape="\\")))
+    return query.order_by(User.role, User.username).all()
+
+
+@dataclass(frozen=True)
+class AccountHistory:
+    """Everything an admin needs about one account on one page: who they
+    are, what they ordered, what they paid and what they booked.
+
+    Bounded on purpose (NFR-001): the newest ``limit`` of each, with the
+    totals computed over **all** of their rows in SQL, so the figures are
+    right even though the lists are short."""
+
+    account: User
+    orders: list
+    order_count: int
+    lifetime_spend: Decimal
+    outstanding: Decimal
+    payments: list
+    reservations: list
+    reservation_count: int
+
+
+def account_history(user: User, *, limit: int = 20) -> AccountHistory:
+    from app.models.order import Order, OrderStatus
+    from app.models.payment_ledger import LedgerEntryType, PaymentLedgerEntry
+    from app.models.reservation import Reservation
+
+    orders = (db.session.query(Order).filter_by(user_id=user.id)
+              .order_by(Order.created_at.desc(), Order.id.desc()).limit(limit).all())
+    order_count = db.session.query(sa.func.count()).select_from(Order).filter_by(user_id=user.id).scalar()
+    # Money, from the ledger projection -- the same source every other
+    # interface reads (FIN-001/008), never recomputed here.
+    completed = sa.select(sa.func.coalesce(sa.func.sum(Order.amount_settled), 0)).where(
+        Order.user_id == user.id, Order.status == OrderStatus.COMPLETED)
+    owed = sa.select(sa.func.coalesce(sa.func.sum(Order.total - Order.amount_settled), 0)).where(
+        Order.user_id == user.id, Order.status == OrderStatus.COMPLETED, Order.amount_settled < Order.total)
+    payments = (db.session.query(PaymentLedgerEntry)
+                .join(Order, Order.id == PaymentLedgerEntry.order_id)
+                .filter(Order.user_id == user.id,
+                        PaymentLedgerEntry.entry_type.in_((LedgerEntryType.PAYMENT, LedgerEntryType.REFUND)))
+                .order_by(PaymentLedgerEntry.created_at.desc(), PaymentLedgerEntry.id.desc())
+                .limit(limit).all())
+    reservations = (db.session.query(Reservation).filter_by(user_id=user.id)
+                    .order_by(Reservation.reservation_date.desc(), Reservation.reservation_time.desc())
+                    .limit(limit).all())
+    reservation_count = db.session.query(sa.func.count()).select_from(Reservation).filter_by(
+        user_id=user.id).scalar()
+    return AccountHistory(
+        account=user, orders=orders, order_count=order_count,
+        lifetime_spend=Decimal(str(db.session.execute(completed).scalar() or "0.00")),
+        outstanding=Decimal(str(db.session.execute(owed).scalar() or "0.00")),
+        payments=payments, reservations=reservations, reservation_count=reservation_count,
+    )

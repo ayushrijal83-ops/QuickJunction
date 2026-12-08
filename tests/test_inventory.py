@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from flask import g
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.utils.permissions import PermissionDenied
 from app.extensions import db as _db
 from app.models.audit_log import AuditEvent, AuditLog
 from app.models.ingredient import Ingredient, StockUnit
@@ -128,7 +129,7 @@ def test_invalid_movements_rejected(db, mtype, amount, note):
 
 def test_staff_cannot_adjust(db):
     rice = save_ingredient(None, "rice", "kg", "5", True)
-    with pytest.raises(InventoryError):
+    with pytest.raises(PermissionDenied):  # DC1 (AUTH-009): an authorization refusal now (inventory.adjust)
         record_movement(rice, "adjustment", "5", "count", member())
 
 

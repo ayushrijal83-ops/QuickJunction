@@ -1,4 +1,4 @@
-"""Quick Junction -- MySQL restore (M7.2, M7.3).
+"""TAVORA -- MySQL restore (M7.2, M7.3).
 
     python scripts/restore_database.py --backup <path> --target quick_junction_test
     python scripts/restore_database.py --backup <path> --target quick_junction \\

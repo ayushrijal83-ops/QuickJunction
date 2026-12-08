@@ -46,7 +46,7 @@
     <div class="qj-panel qj-dish__order">
       <h2 class="h6 qj-eyebrow mb-3">Order this</h2>
       <form method="post" action="{{ url_for('cart.add') }}" class="d-flex flex-wrap align-items-end gap-2">
-        {{ add_form.csrf_token }}
+        {{ add_form.csrf_token(id=False) if add_form.csrf_token }}
         <input type="hidden" name="menu_item_id" value="{{ item.id }}">
         <div>
           <label class="form-label" for="quantity">Quantity</label>

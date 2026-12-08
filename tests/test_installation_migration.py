@@ -37,7 +37,7 @@ from app.services.installation import get_installation
 from app.services.payment_ledger import record_ledger_payment, refund_ledger_payment
 from config import TestingConfig
 from scripts.audit_payment_ledger import run_audit
-from tests.conftest import make_legacy_payment, rejected_by_check_constraint, wipe_mysql_schema
+from tests.conftest import seeding_a_historical_schema, admin_actor, make_legacy_payment, rejected_by_check_constraint, wipe_mysql_schema
 from tests.test_payments import member
 from tests.test_restaurant_ops import customer, place
 
@@ -124,6 +124,11 @@ def _ledger_audit():
 
 
 def _seed_existing_installation():
+    with seeding_a_historical_schema():
+        _seed_existing_installation_body()
+
+
+def _seed_existing_installation_body():
     """A restaurant that has been trading: accounts, menu, orders, ledger
     payments and a refund, a legacy payment, tables, a reservation,
     inventory and a customer preference -- written through the same models
@@ -135,7 +140,7 @@ def _seed_existing_installation():
     cashier = member(name="mig_cashier")
     paid = place(diner, price="40.00", qty=1)
     entry = record_ledger_payment(paid, str(paid.total), "cash", cashier)
-    refund_ledger_payment(entry, "5.00", "cold", cashier)
+    refund_ledger_payment(entry, "5.00", "cold", cashier)   # authorization bypassed: historical seeding
     partly = place(customer(username="mig_diner2"), price="60.00", qty=2)
     record_ledger_payment(partly, "30.00", "card", cashier)
     make_legacy_payment(place(customer(username="mig_diner3"), price="25.00", qty=1), cashier)

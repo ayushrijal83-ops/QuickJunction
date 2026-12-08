@@ -1,0 +1,12 @@
+{% extends "errors/_layout.html" %}
+{#- AUTH-010 (D-AUTH-04): a signed-in workforce account whose organization
+    membership or branch assignment is missing, revoked or inconsistent. The
+    message is fixed by the approved decision; the reason is logged on the
+    server and never shown here. -#}
+{% block icon %}shield-exclamation{% endblock %}
+{% block title %}Workplace access &mdash; {{ restaurant.name }}{% endblock %}
+{% block heading %}Workplace access not verified{% endblock %}
+{% block explanation %}{{ message }}{% endblock %}
+{% block actions %}
+  <a class="btn btn-primary" href="{{ url_for('main.home') }}">Go to the home page</a>
+{% endblock %}

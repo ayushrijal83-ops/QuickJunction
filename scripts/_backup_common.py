@@ -1,4 +1,4 @@
-"""Quick Junction -- shared helpers for backup_database.py and restore_database.py.
+"""TAVORA -- shared helpers for backup_database.py and restore_database.py.
 
 Not a public module: imported by the two CLI scripts and by
 tests/test_backup_restore.py. Mirrors the conventions already established in

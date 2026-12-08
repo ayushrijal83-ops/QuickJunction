@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% from "partials/_dashboard.html" import kpi, action, section, empty, greeting %}
-{% block title %}{% block dash_title %}Staff dashboard{% endblock %} &mdash; Quick Junction{% endblock %}
+{% block title %}{% block dash_title %}Staff dashboard{% endblock %} &mdash; TAVORA{% endblock %}
+{# INT-003: live operational updates, the same 30 s meta refresh used by
+   the kitchen board (KITCHEN-003), the staff queue and the table board
+   (POS-011). Pure HTML -- no script, so the page follows the floor even
+   with scripting off. D-UX-02 allows a proposed default; this is it. #}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
 {% block ops_context %}{{ local_now().strftime("%A, %d %B %Y") }}{% endblock %}
 
 {% set occupied = namespace(n=0) %}

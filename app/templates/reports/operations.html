@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{#- ADMIN-013: operational reports -- how service went, not what it took.
+
+    Every figure is derived on request from rows the application already
+    writes: the kitchen timestamps (KITCHEN-002), completed orders, and
+    reservations. Nothing is estimated, so a quiet period shows zero rather
+    than a modelled number, and anything here could be counted by hand from
+    the same rows.
+
+    The range controls match the sales statement so the two are directly
+    comparable, and the link between them keeps the period.
+-#}
+{% block title %}Operations &mdash; TAVORA Admin{% endblock %}
+
+{% set preset_labels = {"today": "Today", "week": "This week", "month": "This month", "last_month": "Last month"} %}
+{% set custom_open = selected == "custom" or args.get("month") %}
+
+{% block content %}
+<div class="qj-page-header">
+  <div>
+    <div class="qj-eyebrow">Reports</div>
+    <h1>Operations &mdash; {{ report.label }}</h1>
+    <p class="text-secondary mb-0">
+      ({{ report.start.strftime("%d %b %Y") }} &ndash; {{ report.end.strftime("%d %b %Y") }}).
+      Service performance &mdash; for money, see the
+      <a href="{{ url_for('reports.sales', **args.to_dict()) }}">sales statement</a>.
+    </p>
+  </div>
+  <nav class="qj-segmented" aria-label="Report range">
+    {% for p in presets if p != "custom" %}
+      <a href="{{ url_for('reports.operations', range=p) }}"{% if p == selected %} aria-current="page"{% endif %}>{{ preset_labels.get(p, p.replace("_", " ") | capitalize) }}</a>
+    {% endfor %}
+  </nav>
+</div>
+
+<details class="qj-panel qj-disclosure mb-4"{% if custom_open %} open{% endif %}>
+  <summary><i class="bi bi-calendar-range me-2" aria-hidden="true"></i>Custom range or month</summary>
+  <div class="d-flex flex-wrap gap-4 align-items-end pt-3">
+    <form method="get" class="d-flex flex-wrap gap-2 align-items-end">
+      <input type="hidden" name="range" value="custom">
+      <div>
+        <label class="form-label small mb-1" for="start">From</label>
+        <input class="form-control form-control-sm" type="date" name="start" id="start" value="{{ args.get('start', '') }}">
+      </div>
+      <div>
+        <label class="form-label small mb-1" for="end">To</label>
+        <input class="form-control form-control-sm" type="date" name="end" id="end" value="{{ args.get('end', '') }}">
+      </div>
+      <button class="btn btn-sm {{ 'btn-primary' if selected == 'custom' else 'btn-outline-secondary' }}" type="submit">Apply range</button>
+    </form>
+    <div class="vr d-none d-md-block"></div>
+    <form method="get" class="d-flex gap-2 align-items-end">
+      <div>
+        <label class="form-label small mb-1" for="month">Month</label>
+        <input class="form-control form-control-sm" type="month" name="month" id="month" value="{{ args.get('month', '') }}">
+      </div>
+      <button class="btn btn-sm btn-outline-secondary" type="submit">Show month</button>
+    </form>
+  </div>
+</details>
+
+{# --- Kitchen preparation ------------------------------------------------------- #}
+<h2 class="h5">Kitchen preparation</h2>
+<p class="text-secondary small">
+  Measured from when a cook started an order to when it was marked ready. Orders that
+  never started cooking have no duration and are not counted.
+</p>
+<div class="d-flex gap-2 flex-wrap mb-4 qj-kpi-row">
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-check2-all"></i></span>
+    <div class="qj-kpi__label">Orders prepared</div><div class="qj-kpi__value">{{ report.preparation.prepared }}</div></div>
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-stopwatch"></i></span>
+    <div class="qj-kpi__label">Average</div><div class="qj-kpi__value">
+      {% if report.preparation.average_minutes is not none %}{{ report.preparation.average_minutes }} min{% else %}&mdash;{% endif %}</div></div>
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-hourglass-bottom"></i></span>
+    <div class="qj-kpi__label">Slowest</div><div class="qj-kpi__value">
+      {% if report.preparation.slowest_minutes is not none %}{{ report.preparation.slowest_minutes }} min{% else %}&mdash;{% endif %}</div></div>
+  <div class="qj-kpi {{ 'qj-kpi--warn' if report.preparation.late }}"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></span>
+    <div class="qj-kpi__label">Over {{ late_after }} min</div><div class="qj-kpi__value">{{ report.preparation.late }}</div></div>
+</div>
+
+{# --- Table turnover ------------------------------------------------------------ #}
+<h2 class="h5">Table turnover</h2>
+<p class="text-secondary small">Completed orders only &mdash; a cancelled order did not turn the table.</p>
+{% if report.tables %}
+  <div class="card mb-4">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Table</th><th class="text-end">Orders</th><th class="text-end">Taken</th><th class="text-end">Average order</th></tr></thead>
+        <tbody>
+          {% for row in report.tables %}
+            <tr>
+              <th scope="row" class="fw-semibold">{{ row.table_name }}</th>
+              <td class="text-end">{{ row.orders }}</td>
+              <td class="text-end qj-price">{{ row.covers | money }}</td>
+              <td class="text-end qj-price">{{ row.average_order | money }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% else %}
+  <div class="qj-empty border rounded-3 bg-white mb-4"><p class="mb-0">No completed table orders in this period.</p></div>
+{% endif %}
+
+{# --- Reservations -------------------------------------------------------------- #}
+<h2 class="h5">Reservations</h2>
+<p class="text-secondary small">Bookings whose date falls in this period, by outcome.</p>
+<div class="d-flex gap-2 flex-wrap qj-kpi-row">
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-calendar-check"></i></span>
+    <div class="qj-kpi__label">Booked</div><div class="qj-kpi__value">{{ report.reservations.booked }}</div></div>
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-people"></i></span>
+    <div class="qj-kpi__label">Guests</div><div class="qj-kpi__value">{{ report.reservations.guests }}</div></div>
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-hand-thumbs-up"></i></span>
+    <div class="qj-kpi__label">Honoured</div><div class="qj-kpi__value">{{ report.reservations.honoured }}</div></div>
+  <div class="qj-kpi"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-x-circle"></i></span>
+    <div class="qj-kpi__label">Cancelled</div><div class="qj-kpi__value">{{ report.reservations.cancelled }}</div></div>
+  <div class="qj-kpi {{ 'qj-kpi--warn' if report.reservations.no_show }}"><span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-person-x"></i></span>
+    <div class="qj-kpi__label">No-shows</div><div class="qj-kpi__value">{{ report.reservations.no_show }}</div></div>
+</div>
+{% endblock %}

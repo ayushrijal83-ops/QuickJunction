@@ -21,7 +21,6 @@ from app.routes.forms import CancelOrderForm, ReservationForm, TableStatusForm
 from app.services.audit import record_event
 from app.services.reservations import (
     ALLOWED_RESERVATION_TRANSITIONS,
-    SLOT_STARTS,
     ReservationError,
     available_tables,
     cancel_reservation_as_customer,
@@ -31,9 +30,11 @@ from app.services.reservations import (
     list_reservations_for_staff,
     list_reservations_for_user,
     parse_slot,
+    slot_starts,
     update_reservation_status,
 )
-from app.utils.authorization import customer_required, get_current_user, require_role
+from app.utils.authorization import customer_required, get_current_user
+from app.utils.permissions import Permission, permission_required
 from app.utils.clock import db_today
 from app.utils.errors import render_rate_limited, wants_html
 from app.utils.ratelimit import reservation_limiter
@@ -73,7 +74,10 @@ def new():
             tables = available_tables(*slot)
         except ReservationError as exc:
             errors = exc.errors
-    return render_template("reservations/new.html", slots=SLOT_STARTS, args=args, slot=slot,
+    # UX-006: the *configured* sittings, not the built-in constant. Offering
+    # a sitting the restaurant has withdrawn would let a customer pick a
+    # time the validator then refuses.
+    return render_template("reservations/new.html", slots=slot_starts(), args=args, slot=slot,
                            tables=tables, errors=errors, form=ReservationForm())
 
 
@@ -151,14 +155,14 @@ def cancel(reservation_id: int):
 
 
 @reservations_bp.get("/staff/reservations")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.RESERVATIONS_MANAGE)
 def staff_list():
     return render_template("reservations/staff_list.html", reservations=list_reservations_for_staff(db_today()),
                            transitions=ALLOWED_RESERVATION_TRANSITIONS, form=TableStatusForm())
 
 
 @reservations_bp.post("/staff/reservations/<int:reservation_id>/status")
-@require_role(Role.STAFF, Role.ADMIN)
+@permission_required(Permission.RESERVATIONS_MANAGE)
 def staff_set_status(reservation_id: int):
     reservation = db.session.get(Reservation, reservation_id)
     if reservation is None:
@@ -167,7 +171,7 @@ def staff_set_status(reservation_id: int):
     if not form.validate_on_submit():
         abort(400)
     try:
-        update_reservation_status(reservation, form.status.data, audit=lambda previous: _audit(
+        update_reservation_status(reservation, form.status.data, actor=get_current_user(), audit=lambda previous: _audit(
             AuditEvent.RESERVATION_STATUS_CHANGED, True,
             {"reservation_id": reservation.id, "from": previous.value, "to": form.status.data}))
     except ReservationError as exc:

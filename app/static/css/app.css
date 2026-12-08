@@ -1,4 +1,4 @@
-/* Quick Junction design system (final UI pass) -- one stylesheet on top of
+/* TAVORA design system (final UI pass) -- one stylesheet on top of
    vendored Bootstrap 5.3. Sections: tokens, base, Bootstrap overrides,
    shell (top nav, sidebar, footer), components, customer pages, operations
    pages, motion/accessibility. Everything is from this origin (fonts and
@@ -1563,9 +1563,18 @@ main:focus { outline: none; }
 /* On hero pages the top bar scrolls away, so sticky toolbars sit at the top. */
 .qj-hero .breadcrumb { --bs-breadcrumb-divider-color: rgba(255, 255, 255, .5); }
 
-/* KPI tiles placed in a page header keep a readable width (size containment
-   would otherwise let them collapse in a flex row). */
+/* A KPI tile sizes its value against its own width (`container-type:
+   inline-size`, above), which also takes the tile out of intrinsic-width
+   calculation: as a flex item it then collapses to its padding -- a 40 px
+   sliver with the label clipped. Every flex row of tiles therefore carries
+   a class that gives each tile a readable basis.
+
+   Grid placements (`partials/_dashboard.html`) must NOT be given one: there
+   the width comes from the column, and 11rem would make a `col-6` overflow
+   a 320 px screen. Guarded by
+   `tests/test_responsive_and_empty_states.py::test_every_kpi_tile_sits_in_a_container_that_gives_it_a_width`. */
 .qj-page-header .qj-kpi, .qj-kitchen-head .qj-kpi { min-width: 11rem; }
+.qj-kpi-row > .qj-kpi { min-width: 11rem; height: auto; }
 
 /* Chart tooltips: anchor the outer columns inward so a tip never widens the page. */
 .qj-chart { position: relative; }
@@ -1608,3 +1617,50 @@ main:focus { outline: none; }
 .qj-chart__bar { max-width: 64px; }
 
 .qj-cq { container-type: inline-size; }
+
+/* KITCHEN-005 / POS-006: notes on a kitchen ticket. Loud enough that an
+   allergy is read before the dish is cooked, and distinct from the item
+   list so it is never mistaken for one. POS-005: a ticket whose lines
+   changed after it was placed uses the attention colour. */
+.qj-kot__note {
+  background: #fff4d6;
+  border-left: 3px solid #d98c00;
+  border-radius: .25rem;
+  padding: .35rem .5rem;
+  font-size: .95rem;
+  color: #5a3c00;
+}
+.qj-kot__note--changed { background: #ffe3e0; border-left-color: #c0392b; color: #6b1f17; }
+.qj-kot__item-note { font-size: .85rem; color: #6b5a2a; }
+@media print {
+  .qj-kot__note { border-left-color: #000; background: #fff; }
+}
+
+/* KITCHEN-004: the new-order alert. Sized to be read from across a kitchen
+   (KITCHEN-007), and legible without colour alone -- the bell icon and the
+   wording carry the meaning too. */
+.qj-kitchen-alert {
+  display: flex; align-items: center; gap: .6rem;
+  background: #0b5d1e; color: #fff;
+  font-size: 1.15rem; padding: .7rem 1rem; border-radius: .4rem;
+  margin-bottom: 1rem;
+}
+.qj-kitchen-alert i { font-size: 1.4rem; }
+.qj-kitchen-alert--new { animation: qj-kitchen-pulse 1.2s ease-in-out 4; }
+@keyframes qj-kitchen-pulse {
+  0%, 100% { background: #0b5d1e; }
+  50%      { background: #15913a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qj-kitchen-alert--new { animation: none; outline: 3px solid #ffd34d; }
+}
+
+/* ADMIN-017 / POS-014: paging controls. */
+.qj-pager { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; flex-wrap: wrap; }
+.qj-pager__state { font-size: .85rem; }
+
+/* UX-002: the uploaded logo in the header, in place of the generated
+   initial. Bounded so an oversized upload cannot distort the header. */
+.qj-brand__logo {
+  height: 2rem; width: auto; max-width: 8rem; object-fit: contain; display: block;
+}

@@ -1,4 +1,4 @@
-"""Quick Junction -- permanent, read-only payment-ledger integrity audit (M7.5.4.9).
+"""TAVORA -- permanent, read-only payment-ledger integrity audit (M7.5.4.9).
 
     python scripts/audit_payment_ledger.py --database-url mysql+pymysql://...
 

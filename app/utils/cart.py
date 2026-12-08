@@ -37,3 +37,33 @@ def save_cart(cart: dict[str, int]) -> None:
 def clear_cart() -> None:
     session.pop(_SESSION_KEY, None)
     session.modified = True
+
+
+def merge_carts(anonymous: dict[str, int], existing: dict[str, int]) -> dict[str, int]:
+    """CUST-010: one cart from the cart built before signing in and the one
+    the session already held.
+
+    The rule: **keep both, and keep the larger quantity per item** -- the
+    anonymous cart is the shopper's most recent intent, and silently
+    discarding it (what sign-in used to do, STATUS known issue #3) loses
+    work; silently *adding* the quantities would be worse, because a shopper
+    who re-added the same dish after signing in would get double. Bounds are
+    the cart's own (``MAX_QUANTITY_PER_ITEM``, ``MAX_DISTINCT_ITEMS``), and
+    every id and quantity is still re-resolved against the live menu on
+    every read (``app/services/cart.py``), so a stale or sold-out line in
+    either cart cannot survive into checkout.
+    """
+    from app.services.cart import MAX_DISTINCT_ITEMS, MAX_QUANTITY_PER_ITEM
+
+    merged = dict(existing)
+    for key, quantity in anonymous.items():
+        try:
+            quantity = int(quantity)
+        except (TypeError, ValueError):
+            continue
+        if quantity <= 0:
+            continue
+        if key not in merged and len(merged) >= MAX_DISTINCT_ITEMS:
+            continue                       # the cart is full; keep what is there
+        merged[key] = min(max(merged.get(key, 0), quantity), MAX_QUANTITY_PER_ITEM)
+    return merged

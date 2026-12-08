@@ -7,7 +7,7 @@ workflow (M05), customer preferences and the deterministic recommendation
 engine (M06), local Qwen inference for recommendation explanations (M07),
 the Bootstrap UI and verified MySQL operation (M08), plus **server-side
 session revocation (M09)**. No payment gateway exists yet. This document records what is in
-place, **why**, and what must be added before Quick Junction handles real
+place, **why**, and what must be added before TAVORA handles real
 payments.
 
 ---
@@ -104,22 +104,32 @@ not this milestone's — see §17.
 
 ## 4. Authorization
 
-`app/utils/authorization.py`: `login_required` and `require_role(*roles)`.
+Two gates, by audience. **Workforce** routes authorize on a permission from
+the account's organization membership (§4.2–§4.4); **customer and public**
+routes authorize by session and by object ownership.
 
 ```python
-@account_bp.get("/admin")
-@require_role(Role.ADMIN)
-def admin_only(): ...
+@admin_views_bp.get("/audit")
+@permission_required(Permission.AUDIT_VIEW)        # workforce: the membership decides
+def audit(): ...
+
+@preferences_bp.get("/preferences")
+@customer_required                                  # customers: role + ownership in the query
+def preferences(): ...
 ```
 
-- `require_role` implies `login_required`: an anonymous request gets 401,
-  an authenticated request with the wrong role gets 403. The distinction is
-  meaningful to a legitimate client (log in vs. not permitted) and neither
-  response discloses what the endpoint would have returned.
-- **Roles: `ADMIN`, `STAFF`, `CUSTOMER`.** Stored as a constrained string
-  (`sa.Enum(..., native_enum=False)`, `VARCHAR(16)` with a `CHECK`
-  constraint) on `users.role`, not a separate table — three fixed roles
-  with no per-role attributes don't earn a join. Default is `CUSTOMER`.
+- Both imply `login_required`: an anonymous request gets 401 (or the login
+  redirect), an authenticated request without the permission gets 403. The
+  distinction is meaningful to a legitimate client (log in vs. not
+  permitted) and neither response discloses what the endpoint would have
+  returned.
+- **Roles: `OWNER`, `ADMIN`, `MANAGER`, `STAFF`, `CUSTOMER`.** Stored as a
+  constrained string (`sa.Enum(..., native_enum=False)`, `VARCHAR(16)` with
+  a `CHECK` constraint) on `users.role`, not a separate table. Default is
+  `CUSTOMER`. **`users.role` is the account *type*, not its authority:**
+  since DC1 what a workforce account may do comes from its membership and
+  branch assignment (§4.3), and a role that contradicts the membership
+  resolves to nothing at all.
 - **Authorization is server-side only.** The role decision reads
   `User.role` from the database on every request; nothing in a cookie,
   header, or form field can substitute for it (test 15 sends a forged
@@ -129,13 +139,23 @@ def admin_only(): ...
   `/account/admin` were removed in M2 (§18); the auth-boundary tests use an
   equivalent blueprint registered only on the test app (`tests/conftest.py`).
 
-### 4.1 Authorization shadow mode (O3.6, AUTH-011)
+### 4.1 Authorization shadow mode (O3.6, AUTH-011) — the evidence stage, now complete
 
-**`require_role` on `users.role` is the authoritative decision and the only
-one. Enforcement of the membership-role policy is NOT enabled.**
+**Historical, and kept deliberately.** Shadow mode was the step D-AUTH-05
+required *before* enforcement: it computed the membership-policy answer
+alongside the authoritative `users.role` answer and recorded where the two
+disagreed, so the difference could be reviewed rather than discovered in
+production. **Enforcement is now on** (§4.4), so a workforce route no longer
+shadows anything — the policy answer *is* the decision, and there is nothing
+left to disagree with. What remains in the code, and is still tested:
+`app/services/authz_shadow.py` itself (the evaluator, the route map and the
+disagreement recorder), the `_shadow_check` hook in `require_role` — which
+now covers only `customer_required` — and every disagreement row already
+written. This section describes how that stage worked and how to read its
+rows; §4.4 describes what enforces today.
 
-Since O3.6 a second, membership-aware evaluation runs alongside it and is
-thrown away. `app/services/authz_shadow.py` answers the same question from
+During that stage a second, membership-aware evaluation ran alongside the
+authoritative one and was thrown away. `app/services/authz_shadow.py` answers the same question from
 the approved O3.5 policy (`app/utils/role_matrix.py`) and the O3.4
 membership resolver (`app/services/auth_context.py`), compares its answer
 with the authoritative one, and writes one `authz_shadow_disagreement`
@@ -144,9 +164,11 @@ audit row when the two differ. Agreement is silent.
 - **Integration point.** One call, in `require_role`'s wrapper
   (`_shadow_check` in `app/utils/authorization.py`), placed after the
   authoritative answer is computed and never consulted by it. Every
-  workforce route already passes through that decorator, so no route, view,
-  service or other decorator was touched. A request whose `"METHOD /rule"`
-  is not one of the 54 workforce pairs in `ROUTE_PERMISSIONS` — every
+  workforce route passed through that decorator at the time, so no route,
+  view, service or other decorator was touched. (Since AUTH-008 workforce
+  routes use `permission_required` and do not reach this hook at all.) A
+  request whose `"METHOD /rule"` is not one of the workforce pairs in
+  `ROUTE_PERMISSIONS` — every
   customer, public and shared-account route — is not evaluated at all, and
   neither is an anonymous request. `HEAD` is answered through the rule's
   `GET` entry: Flask adds HEAD to every GET rule and dispatches it to the
@@ -202,15 +224,15 @@ audit row when the two differ. Agreement is silent.
   added work is the resolver's two column-only `SELECT`s per shadowed
   request. No new table, index, cache, queue or external call.
 
-**Before enforcement may be switched on** (AUTH-008), all of these must
-hold: the disagreement log is reviewed and every unexpected entry resolved
-or accepted by the product owner; ~~AUTH-006 lands so an Owner and a Manager
-can actually be resolved from the database~~ — **done, see §4.2**;
-AUTH-007 decides how the grant maps are populated; AUTH-010 defines what a
-`WorkforceContextError` returns to a user; and the O3.1 route baseline is
-updated route by route with each intended change listed. Until then
-`ORGANIZATION_ROLE_GRANTS` and `BRANCH_ROLE_GRANTS` stay empty and
-`permissions_for()` is unchanged.
+**The conditions enforcement was gated on** (AUTH-008) — all now met:
+AUTH-006 so an Owner and a Manager can be resolved from the database
+(§4.2); AUTH-007 for how the grant maps are populated (§4.3); AUTH-010 for
+what a `WorkforceContextError` returns to a user (§4.4); and the O3.1 route
+baseline updated route by route with each intended change listed
+(`tests/test_authz_baseline_routes.py`,
+`tests/test_authz_baseline_services.py` — every changed expectation carries
+the reason in the test itself). The disagreement log's review remains the
+product owner's step and is recorded with the milestone, not here.
 
 ### 4.2 Owner and Manager recognition (AUTH-006, D-AUTH-01)
 
@@ -262,8 +284,207 @@ transfer and recovery are CLI-only (AUTH-014/015, D-AUTH-06) and Manager
 appointment is AUTH-016 (D-AUTH-07). Today the roles are reachable only by
 inserting database rows directly, which is how they are tested.
 
-**Menu management role matrix (M03)**, all enforced by the same
-`require_role`, no separate mechanism:
+### 4.3 Membership-based permission resolution (AUTH-007, D-AUTH-02)
+
+**Membership-role grants replace compatibility grants.** Since AUTH-007
+`permissions_for()` (`app/utils/permissions.py`) answers from the account's
+membership role and from nothing else:
+
+| The context carries | The answer is |
+| --- | --- |
+| an organization role (`owner`, `admin`) | that role's grant set — organization-wide, no branch needed |
+| no organization role, a branch role (`manager`, `staff`) | that role's grant set, **only** with the branch it is held at |
+| a branch role but no branch | nothing |
+| no membership role at all | nothing |
+| a customer global role | nothing, whatever role is attached (D-AUTH-10) |
+| an inactive account, or a STAFF account awaiting approval | nothing (D-AUTH-10) |
+
+Exactly one role decides. There is **no union** of the two membership roles,
+**no union** with the global-role compatibility grants, and **no fallback**
+to `users.role` — so a Branch Manager whose account happens to carry the
+`admin` global role cannot regain `refunds.create`, which the previous union
+allowed and D-AUTH-02 names explicitly. `users.role` is still read for
+eligibility and for nothing else. The context itself comes only from database
+rows found by the account's id (§4.2); nothing is read from request data.
+
+**Trust statement (D-AUTH-08).** This is the point at which the approved
+policy starts deciding access, so the trust model is stated rather than
+assumed:
+
+- The **approved O3.5 role policy** (`app/utils/role_matrix.py`,
+  `ORGANIZATION_ROLE_POLICY` / `BRANCH_ROLE_POLICY`) is the **authoritative
+  permission specification**. It is the reviewed artefact; a permission
+  question is answered by reading it.
+- The **runtime grant maps** (`ORGANIZATION_ROLE_GRANTS` /
+  `BRANCH_ROLE_GRANTS` in `app/utils/permissions.py`) are a **deliberate
+  mirrored representation** of that specification, not a second one. They are
+  mirrored rather than imported because the policy module imports the
+  permission module (so the dependency cannot be reversed) and because the
+  policy validates itself at import and raises on a definition it cannot
+  accept — which must not become an application-startup or authorization-path
+  failure.
+- **Automated bidirectional tests verify parity**: for every membership role,
+  the runtime grant set and the policy's allowed set are asserted equal in
+  both directions, and both maps are asserted complete over their role enums
+  (`tests/test_permission_resolution.py`, with the policy-side check in
+  `tests/test_role_matrix.py`). A change to either side without the other
+  fails the suite; a role added without a grant set fails at import
+  (`GrantDefinitionError`).
+- **Permission calculation uses the resolved membership-role context** —
+  never a compatibility-grant union and never a global-role fallback.
+- **This trust is limited to permission resolution.** Route enforcement
+  (AUTH-008) and service-level authorization (AUTH-009) remain **disabled**
+  until their own milestones, as do the target-aware restrictions R1–R3
+  (AUTH-012) and the R5 discount cap (AUTH-013).
+
+The representation is ordinary frozen dataclasses and module constants, whose
+immutability is in-process convention, not a security boundary: `MappingProxyType`
+blocks item assignment, but rebinding a module-level name or `object.__setattr__`
+can still alter either side. The trust model is that in-process application code
+is trusted; code that can rebind a module attribute can already do anything the
+process can. AUTH-019 (D-AUTH-08) revisits the representation if that stops
+being acceptable.
+
+**What AUTH-007 changed at runtime: nothing.** No route and no service calls
+`permissions_for()`, `has_permission()` or `require_permission()` — every gate
+is still `require_role` on `users.role`, exactly as the O3.1 baseline pins,
+and a test asserts by AST that no production module imports any of those
+helpers or either grant map. The measured effect on the accounts that exist
+today, for a resolved context:
+
+| Role | Before AUTH-007 | After | Difference |
+| --- | --- | --- | --- |
+| Branch Staff | 10 | 10 | **none** — the Branch Staff policy is exactly the staff compatibility grant |
+| Organization Admin | 24 | 25 | `organization.view`, which no route maps and no service checks; nothing removed |
+| Owner | 0 | 26 | the whole set, from membership policy (no compatibility grant ever existed) |
+| Branch Manager | 0 | 14 | the whole set, and still denied all 12 its policy denies |
+| Customer | 0 | 0 | none |
+
+A membership-blind context — which is every context `auth_context_for_user()`
+builds — now holds nothing where it used to hold its global role's grants.
+That is the intended direction (fail closed) and reaches no user: the one
+helper that would be affected, `@permission_required`, guards no route, and
+AUTH-008 re-points it at the resolver.
+
+---
+
+### 4.4 Runtime enforcement: routes, services and targets (AUTH-008 – AUTH-018)
+
+**This is where authorization actually happens now.** Until DC1 every gate
+read `users.role`; since DC1 every workforce decision is taken from the
+account's resolved membership context (§4.2, §4.3) through **one** function,
+`app/services/access.py`:
+
+| Call | Used by | Answer |
+| --- | --- | --- |
+| `authorize(actor, permission)` | route gates and services | the context, or `PermissionDenied` |
+| `authorize_actor(actor, permission)` | services also called by the CLI, seeds and migrations | `actor=None` means *system* and is accepted **only outside an HTTP request** |
+| `authorize_target(actor, permission, target)` | the four target-sensitive permissions | `authorize` plus R1–R3 and the self rules (`TargetRefused`) |
+| `holds(actor, permission)` | navigation and page actions only | the same answer as a bool |
+| `context_for(actor)` | the above | the resolved context, memoised **per request** |
+
+Resolution is memoised in the request environment, so a route gate, the
+services behind it and the navigation that renders the page cost **two
+column-only `SELECT`s in total**, not two per question (pinned by
+`tests/test_authz_shadow.py::test_the_shadow_evaluation_costs_two_selects`).
+
+**Routes (AUTH-008).** All **55** workforce `(rule, method)` pairs — the 54
+the O3.1 baseline recorded plus DC1's role-change route — are gated by
+`@permission_required(<the permission the baseline mapped to that route>)`.
+`require_role` survives only for `customer_required`; a test asserts by AST
+that **no** route module gates a workforce view on `users.role` any more, and
+another asserts each view's gate is exactly its mapped permission. The 36
+customer, public and shared pairs are unchanged and still authorize by
+ownership inside the query.
+
+**Services (AUTH-009).** Every state-changing workforce service authorizes
+its own actor, so a route bypass — a new caller, a future API, a CLI path —
+still cannot act. All **11** O3.1 `test_gap_*` findings are closed and
+**none** accepted (D-AUTH-11); each gap test became a refusal test naming the
+gap it replaces. Five services that previously took no actor at all now take
+one, and `staff_approved` changes moved out of the route into
+`accounts.set_staff_approval`.
+
+**Target rules (AUTH-012, D-AUTH-03/D-AUTH-09).** Enforced in the service
+layer, over all four target-sensitive permissions
+(`accounts.manage`, `organization.admins.manage`,
+`organization.members.manage`, `branch.members.manage`):
+
+- **self** — nobody manages their own account or membership through them, and
+  the Owner cannot revoke their own Owner authority;
+- **R1** — an Organization Admin may never act on the Owner;
+- **R2** — an Admin may act on another Admin only while no Owner exists;
+- **R3** — once an Owner exists, only the Owner manages Admin targets.
+
+A target counts as Owner or Admin if **either** its global role or a stored
+membership role says so: the check fails closed in the target's favour.
+"Owner exists" means an *active* owner membership on an *active* account, so
+a deactivated Owner does not freeze Admin management.
+
+**Discount cap (AUTH-013, R5).** `pricing.discount_cap_for(context)` reads
+the **resolved membership role**, never `users.role`: organization roles
+(Owner, Admin) up to 100 %, every branch role — Branch Staff and, by R5,
+Branch Manager — to the staff cap in `pricing_settings`.
+
+**Broken context (AUTH-010, D-AUTH-04).** Registered application error
+handlers (`app/utils/errors.py`) turn a `WorkforceContextError` into HTTP
+**403** with the approved sentence and nothing else — an HTML page
+(`errors/workplace_access.html`) or `{"error": {"status": 403, "code":
+"workplace_access_unverified", "message": …}}` — and a `PermissionDenied`
+into the ordinary 403. The resolver's reason code and the account id are
+logged for an operator; **neither reaches the client**, and neither ever
+falls back to compatibility permissions. Anonymous requests keep ordinary
+authentication behaviour (401 or the login redirect).
+
+**Ownership (AUTH-014/015, D-AUTH-06).** Designation, transfer and recovery
+are **CLI-only** (`flask owner show|designate|transfer|recover`,
+`app/services/ownership.py`); a test asserts no route module reaches that
+module. At most one Owner per organization, enforced by the database slot
+index as well as by the service. Only an **active, eligible Admin whose
+membership resolves** can become Owner; transfer and recovery need the new
+Owner's username typed again; every change records previous Owner, new Owner,
+operator, timestamp and reason in one audit row committed with the change.
+Recovery **stops** when no eligible Admin exists and says supervised recovery
+is required — it never creates an account or bypasses eligibility.
+
+**Role management (AUTH-016/017, ADMIN-006, D-AUTH-07).** An authorized Owner
+or Admin changes a member's role among **Staff, Branch Manager and
+Organization Admin** at `/admin/accounts` (`POST …/<id>/role`,
+`app/services/workforce.py`). The **Owner role is never assignable there**.
+One transaction moves `users.role`, the membership's organization role and
+every assignment's branch role together, by the same rule account creation
+uses — so an account never ends up in a state its own resolver refuses — and
+writes one `workforce_role_changed` audit row. The organization can never
+lose its last Admin this way: demoting an Admin needs
+`organization.admins.manage`, and the self rule means the only account that
+can demote the last Admin is the Owner, who can appoint a replacement.
+
+**Branch scope (AUTH-018).** A branch role's authority is held at the one
+branch its assignment names: a branch-scoped permission is refused when the
+context carries no branch, and an assignment to any other branch fails
+resolution (`wrong_branch`). With one branch per installation (O1) this is
+today a single-branch guarantee; no operational table carries a branch id
+(ORG-005 is undecided).
+
+**Navigation (INT-002).** The sidebar, the business dashboard's shortcuts and
+the per-page admin actions render from `can("<permission>")` — the same
+resolved permissions the gates enforce — so a link is shown only to an
+account that may open it. Hiding a link is **not** the control: every route
+still enforces server-side, and a test opens every link each role is shown
+to prove the two agree.
+
+**What has not changed.** Sign-in, session revocation, CSRF, the security
+headers, rate limiting and customer ownership checks are untouched. A revoked
+membership does not end a session — it is authentication, not authorization —
+but every workforce route refuses that account on its very next request.
+
+---
+
+**Menu management role matrix (M03)** — the rows below record the *role*
+split as M03 built it; since DC1 each of these routes is gated by its
+permission (`menu.view` for the staff-visible list, `menu.manage` for the
+rest), which gives the same answer for Staff and Admin and additionally
+admits the Owner:
 
 | Route | CUSTOMER | STAFF | ADMIN |
 | --- | --- | --- | --- |
@@ -815,8 +1036,49 @@ before `transformers` is imported, and both model and adapter load with
 `gemini`, `ollama`, `api_key`, `bearer`, `http://`, `https://`,
 `requests.post` and `urllib.request` and fails if any appears; test 13b
 applies the same check to the training script and additionally asserts
-`report_to=[]` so no experiment-tracking service is contacted. There is no
-API key in the codebase because there is no external service.
+`report_to=[]` so no experiment-tracking service is contacted.
+
+**Two AI paths, and they stay separate (updated 2026-11-20, DC8 / INT-005
+DOC-11).** The paragraph above describes the **local Qwen recommendation
+model**, which remains exactly as described: offline, no network, no key,
+with test 13 still greping this module for `gemini`, `api_key`, `bearer`,
+`urllib.request` and the rest, and still failing if any appears. That test
+is unchanged and still passes — the offline guarantee for the local path is
+not weakened by what follows.
+
+DC8 added a **separate** cloud path: Google Gemini, for the Owner/Admin
+business assistant (AI-002…AI-009). It lives in its own module,
+`app/services/ai_provider.py`, which is the only place in the application
+that contacts an external service. Its handling of the key:
+
+* **Environment only.** `GEMINI_API_KEY` is read from configuration, never
+  from the database and never editable through the admin UI, so it cannot
+  be read back out of a page, an export or a database backup. D-AI-02 (how
+  the key should be stored) is still an open product decision; the
+  environment is the conservative default until it is made.
+* **Header, never URL.** It is sent as `x-goog-api-key`. A URL is the part
+  of a request most likely to reach a proxy or access log.
+* **Never in an error.** No `AIUnavailable` message, reason code or logged
+  line carries it, and `ai_provider.redacted()` strips it from any provider
+  text before it could be logged. Tests assert it appears in no error
+  message, no reason code and no rendered page.
+* **Off by default.** `AI_ENABLED` is false unless set, so an installation
+  that never opts in reads no key and makes no request.
+* **Bounded.** Every call carries a connect/read timeout and an output-token
+  cap, and a hard monthly request allowance pauses the feature at 100%.
+* **Aggregates only.** What leaves the premises is period totals and
+  per-dish, per-table and per-ingredient figures — **no personal data of
+  any kind**, asserted against the real outbound request body. D-AI-01 is
+  undecided, so this is the conservative reading, stated here and on the
+  page for the product owner to confirm or narrow.
+* **No prompt or answer is stored**, and no cost figure is computed from an
+  invented rate (AI-008 is undecided, D-AI-03).
+
+**Not yet verified against the real service.** No live Gemini request has
+been made from any environment used so far, because no API key has been
+available. The HTTP layer is tested against a stubbed transport. A security
+review of the live integration is listed in the deferred-work register
+(§I.2).
 
 **Logging.** The module logs only that inference failed, via
 `logger.warning(..., exc_info=True)` — no prompt, no customer preference, no
@@ -1098,7 +1360,7 @@ Each item below is enforced server-side and covered by
 `tests/test_m2_security.py`; the reservation cap is also proven under real
 concurrency by `tests/test_mysql_concurrency.py`
 (`test_reservation_cap_holds_under_concurrent_bookings`). This milestone does
-**not** make Quick Junction production-ready — see
+**not** make TAVORA production-ready — see
 [`PRODUCTION_READINESS.md`](PRODUCTION_READINESS.md).
 
 ### 18.1 Proxy trust (`TRUSTED_PROXY_COUNT`)
@@ -1267,7 +1529,7 @@ The same `pip-audit` commands as CI, run with pip-audit 2.10.1 on 2026-10-04:
     only inside `local_llm._load` and generation. The web application runs,
     and the full test suite passes, without them.
   - Their advisories concern loading untrusted checkpoints/state and
-    `torch.jit`/pt2 paths. Quick Junction loads only an operator-supplied
+    `torch.jit`/pt2 paths. TAVORA loads only an operator-supplied
     local directory (`local_files_only=True`, offline flags), takes no path
     or model from a request, and never trains at runtime.
   - **No compatible safe upgrade:** transformers fixes need 5.x, which
@@ -1495,7 +1757,7 @@ MySQL race in `tests/test_mysql_concurrency.py`.
 
 ### 21.1 Restaurant profile
 
-- The migration creates the row with name "Quick Junction" (the pre-M5
+- The migration creates the row with name "TAVORA" (the pre-M5
   name) and no contact details, so a real installation never shows invented
   or demo restaurant data before the admin fills it in.
 - One row, enforced by the database (`ck_restaurant_profile_singleton`:
@@ -1516,7 +1778,7 @@ MySQL race in `tests/test_mysql_concurrency.py`.
   (tested).
 - Rendering: the profile is shown in the customer shell (brand, titles,
   footer) and autoescaped; a `<script>` restaurant name renders as text
-  (tested). "Quick Junction" stays the software's name in the operations
+  (tested). "TAVORA" stays the software's name in the operations
   shell.
 
 ### 21.2 Staff sold-out control

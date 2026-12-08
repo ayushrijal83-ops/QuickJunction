@@ -1,4 +1,4 @@
-# Quick Junction -- one-shot setup and run (Windows).
+# TAVORA -- one-shot setup and run (Windows).
 #
 #   Double-click setup.bat, or:  powershell -ExecutionPolicy Bypass -File setup.ps1
 #
@@ -216,7 +216,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'Seeding failed; continuing.' -ForegroundC
 # ---------------------------------------------------------------- run
 $Port = if ($envText -match '(?m)^FLASK_RUN_PORT=(\d+)') { $Matches[1] } else { '5000' }
 $Url = "http://127.0.0.1:$Port"
-Step "Starting Quick Junction at $Url  (Ctrl+C to stop)"
+Step "Starting TAVORA at $Url  (Ctrl+C to stop)"
 Write-Host 'Demo logins: customer / staff / admin  password: demo-password-1'
 Start-Process cmd -ArgumentList "/c timeout /t 5 >nul & start $Url" -WindowStyle Hidden
 & $VPy run.py

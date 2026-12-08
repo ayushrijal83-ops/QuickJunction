@@ -1,4 +1,7 @@
-# Quick Junction — Master Requirements & Delivery Register (MRDR)
+# Quick Junction — Master Requirements & Delivery Register (MRDR)
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
 
 > **Document version: v1.0.4 (2026-11-17)** — **MRDR v1.0** (approved by
 > the product owner) with a controlled correction (v1.0.1), the recording of
@@ -250,10 +253,13 @@ milestones.
 
 ### D.1 AUTH — Workforce authorization (O3.6 and its foundations)
 
-The O3.1–O3.5 foundations are complete and verified. **None of them is used
-for runtime authorization today:** every route still gates on
-`users.role` through `require_role` / `login_required` / `customer_required`
-(`app/utils/authorization.py`), as the O3.1 baseline pins.
+The O3.1–O3.5 foundations are complete and verified, and **since DC1 they
+are what authorizes every workforce request**: routes gate on a permission
+from the account's organization membership (`permission_required` →
+`app/services/access.py`), services re-check the same permission, and the
+target-aware restrictions are enforced. `require_role` remains only for
+`customer_required`. See `docs/SECURITY.md` §4.2–§4.4. The DC1 work below is
+implemented in the working tree and **not yet committed or CI-verified**.
 
 #### AUTH-001 — Global-role authentication, sessions and portals
 - **Status:** `VERIFIED COMPLETE`
@@ -278,9 +284,11 @@ for runtime authorization today:** every route still gates on
   migrates gates to permissions.
 
 #### AUTH-002 — Permission catalog and evaluation helpers (O3.2)
-- **Status:** `VERIFIED COMPLETE` (foundation only — not used by routes)
-- **Behaviour:** none user-visible. 26 permission identifiers
-  (8 organization-scoped, 18 branch-scoped), immutable `AuthContext`,
+- **Status:** `VERIFIED COMPLETE` (the foundation; **used by every workforce route since DC1** — AUTH-008)
+- **Behaviour:** none user-visible. **27** permission identifiers
+  (**9** organization-scoped, 18 branch-scoped) — 26/8 until DC8 added the
+  organization-scoped `ai.use` (AI-004); counted from
+  `app/utils/permissions.py` on 2026-11-20 — immutable `AuthContext`,
   `permissions_for()`, `has_permission()`, `require_permission()`,
   `@permission_required`, and `COMPATIBILITY_GRANTS` (STAFF 10, ADMIN 24,
   CUSTOMER 0) mirroring today's role checks.
@@ -289,8 +297,10 @@ for runtime authorization today:** every route still gates on
   54-route compatibility mapping); CI `43450199986`.
 - **Evidence:** E1 · E2 · E4 (CI `44052109851` @ `a517260`).
 - **Acceptance:** met for the foundation. **Milestone:** done.
-- **Open / constraints:** `permissions_for()` adds membership-role grants to
-  compatibility grants (a union). See D-AUTH-02 before activating role grants.
+- **Open / constraints:** resolved. `permissions_for()` no longer unions the
+  two: AUTH-007 replaced the compatibility grants with membership-role grants
+  (D-AUTH-02). `COMPATIBILITY_GRANTS` remains in the module as the O3.1
+  baseline evidence AUTH-008 needs, read by no decision.
 
 #### AUTH-003 — Membership role storage and backfill (O3.3)
 - **Status:** `VERIFIED COMPLETE` (storage only — grants nothing)
@@ -310,7 +320,7 @@ for runtime authorization today:** every route still gates on
   nothing writes them.
 
 #### AUTH-004 — Membership-aware authorization context resolver (O3.4)
-- **Status:** `VERIFIED COMPLETE` (resolver only — not called by any route)
+- **Status:** `VERIFIED COMPLETE` (**called by every workforce request since DC1** — AUTH-008/009)
 - **Behaviour:** none user-visible. `resolve_auth_context(user)` /
   `current_resolved_auth_context()` build the context from the installation
   identity and the account's membership and assignment; customers and
@@ -322,13 +332,12 @@ for runtime authorization today:** every route still gates on
 - **Verification:** `tests/test_auth_context.py` (63); CI `43855550400`.
 - **Evidence:** E1 · E2 · E4 (CI `44052109851` @ `a517260`).
 - **Acceptance:** met for resolution. **Milestone:** done.
-- **Open / constraints:** still rejects a stored `owner` and `manager`;
-  `_EXPECTED_ORGANIZATION_ROLE` / `_EXPECTED_BRANCH_ROLE` fix ADMIN→`admin`,
-  STAFF→`staff` (D-AUTH-01). `WorkforceContextError` has no HTTP mapping
-  (D-AUTH-04).
+- **Open / constraints:** resolved. The resolver recognizes all four
+  workforce roles (AUTH-006) and `WorkforceContextError` has its approved
+  HTTP answer (AUTH-010).
 
 #### AUTH-005 — Workforce permission policy (O3.5)
-- **Status:** `VERIFIED COMPLETE` (definition only — inert)
+- **Status:** `VERIFIED COMPLETE` (the authoritative policy; **enforced since DC1** through the runtime grant maps — AUTH-007/008)
 - **Behaviour:** none user-visible. Owner 26/0, Organization Admin 25/1
   (denied `organization.owner.manage`), Branch Manager 14/12, Branch Staff
   10/16; branch roles hold only branch-scoped permissions; discount caps
@@ -346,7 +355,8 @@ for runtime authorization today:** every route still gates on
 - **Evidence:** E1 · E2 · E3 (the `tests/test_role_matrix.py` bodies were reviewed line by line in the O3.5 review rounds) · E4 (CI `44052109851` @ `a517260`; also `44011403083` @ `fa4249c`).
 - **Acceptance:** met for the definition. **Milestone:** done.
 - **Open / constraints:** immutability is ordinary frozen-dataclass
-  immutability, not a security boundary (D-AUTH-08).
+  immutability, not a security boundary (D-AUTH-08, AUTH-019); the explicit
+  trust statement that decision allows is `docs/SECURITY.md` §4.3.
 
 #### AUTH-006 — Global-role representation of Owner and Branch Manager
 - **Status:** `IMPLEMENTED, NOT COMMITTED` — resolver recognition complete; awaiting product-owner review. SQLite only; **MySQL not verified.**
@@ -397,158 +407,276 @@ for runtime authorization today:** every route still gates on
   runtime either).
 
 #### AUTH-007 — How membership-role grants combine with compatibility grants
-- **Status:** `APPROVED, NOT STARTED` (D-AUTH-02 approved by the product owner 2026-11-17; not implemented)
+- **Status:** `IMPLEMENTED, NOT COMMITTED` — membership-based resolution complete; awaiting product-owner review. SQLite only; **MySQL not verified.**
 - **Behaviour:** none directly; determines every runtime authorization answer.
-- **Implementation:** current code unions them (`permissions_for()`), with
-  empty role-grant maps.
-- **Acceptance:** to be defined by D-AUTH-02; must include a test proving no
-  role holds a permission its O3.5 policy denies.
+  No user-visible change: nothing authorizes through this layer yet.
+- **Implementation:** `app/utils/permissions.py` — `permissions_for()` answers
+  from the account's membership role alone: the organization role when it
+  holds one, otherwise the branch role (with the branch it is held at),
+  otherwise **nothing**. No union of the two, no union with
+  `COMPATIBILITY_GRANTS`, no `users.role` fallback (D-AUTH-02); an explicit
+  customer guard ahead of either role (D-AUTH-10); `ORGANIZATION_ROLE_GRANTS`
+  / `BRANCH_ROLE_GRANTS` populated from the approved O3.5 policy as a
+  **mirror** (Option A, approved 2026-11-19 — the policy module imports this
+  one, so the dependency cannot be reversed, and the policy's import-time
+  validation must not reach application startup); `GrantDefinitionError` and
+  `_validate_grants()` refuse an incomplete map or a branch role carrying
+  organization-scoped authority at import. `COMPATIBILITY_GRANTS` kept as
+  reference evidence only. **No migration; no route, service, decorator,
+  model or payment-ledger change.** Docstring-only touch to
+  `app/utils/role_matrix.py` (two passages AUTH-007 falsified; no policy data,
+  validation or logic).
+- **Verification:** `tests/test_permission_resolution.py` (new, 305) — the
+  acceptance matrix (4 membership roles × every permission, checked in both
+  directions so it cannot pass by granting nothing — 104 cases at 26
+  permissions, **108 since `ai.use` made it 27**; the per-role split is now
+  Owner 27/0, Admin 26/1, Manager 14/13, Staff 10/17),
+  bidirectional policy↔runtime parity and completeness per role, the 45
+  no-union context shapes, legacy global-role conflicts, organization vs
+  branch scope (18 branch-scoped × 2), eligibility (16 cases), the resolved
+  path end to end (revoked / missing membership, missing / wrong-branch
+  assignment, inactive, customer), unknown identifiers against an Owner
+  context, and the enforcement-off AST check. Re-pointed with explicit
+  before/after rationale: `tests/test_role_matrix.py` (the 180-case context
+  matrix, now `test_permissions_for_answers_from_the_policy`; the empty-map
+  test; the R1–R3 metadata tests; the resolver-side grant test; the reader
+  allowlist split into "may import" / "may mention"),
+  `tests/test_permissions.py` (13 re-points), `tests/test_membership_roles.py`
+  (2), `tests/test_authz_shadow.py` (1). The fresh-interpreter policy-import
+  inertness probe is **unchanged and still passes**. No test deleted.
+- **Acceptance (D-AUTH-02):** met — membership grants replace compatibility
+  grants and are never unioned; no global-role fallback; the MRDR's named
+  criterion (a test proving no role holds a permission its O3.5 policy denies)
+  is the 104-case matrix; `refunds.create` is unreachable for a Manager under
+  every global role.
 - **Depends on:** D-AUTH-02. **Milestone:** DC1 (G1).
+- **Open / constraints:** **resolution is not enforcement.** No route and no
+  service reads `permissions_for()` / `has_permission()` / either grant map —
+  pinned by AST over every production module — so this milestone changed no
+  response. `require_role` on `users.role` is still the only authoritative
+  gate (AUTH-008), services still check `actor.role` themselves (AUTH-009),
+  R1–R3 are still metadata (AUTH-012) and the R5 cap still reads `users.role`
+  (AUTH-013). Measured effect on a **resolved** context: Branch Staff
+  unchanged (10), Organization Admin +`organization.view` (24→25, mapped to no
+  route or service), Owner 0→26, Branch Manager 0→14, Customer 0. A
+  **membership-blind** context now holds nothing where it held its global
+  role's grants; the only helper affected, `@permission_required`, guards no
+  route and is re-pointed at the resolver by AUTH-008. The D-AUTH-08 trust
+  statement this milestone required is recorded in `docs/SECURITY.md` §4.3;
+  AUTH-019 remains open and non-blocking.
 
 #### AUTH-008 — Runtime permission enforcement on routes
-- **Status:** `BLOCKED` — by AUTH-006, AUTH-007, AUTH-010, AUTH-011 (implementation prerequisites; D-AUTH-01, D-AUTH-02, D-AUTH-04 and D-AUTH-05 were approved 2026-11-17)
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Behaviour:** every workforce route authorizes through the resolved,
-  membership-aware context and the approved policy instead of `users.role`;
-  access for today's ADMIN and STAFF stays as the O3.1 baseline records except
-  where the approved policy deliberately differs.
-- **Implementation:** helpers exist (`@permission_required`,
-  `require_permission`) but no route uses them; resolver exists but nothing
-  calls it.
-- **Verification (to build):** O3.1 baseline tests updated on purpose,
-  route by route, with each intended change listed; permission-denial tests per
-  role; `WorkforceContextError` response tests.
-- **Route counts at the recorded checkpoint (`a517260`):**
-  - **90** = all served (URL rule, method) pairs in the application (71 URL
-    rules), counted from the app's `url_map`. This is **not** the number of
-    routes needing workforce enforcement.
-  - **54** = the workforce subset: every `/staff/*` and `/admin/*` pair, as
-    mapped one-to-one to a permission in `ROUTE_PERMISSION`
-    (`tests/test_permissions.py`). All 54 are still served at the checkpoint.
-  - **36** = the remaining customer, public and shared-account pairs (`/`,
-    `/menu…`, `/cart…`, `/checkout`, `/orders…`, `/reservations…`,
-    `/preferences`, `/recommendations…`, `/account/…`, `/login…`, `/logout`,
-    `/register`, `/locale`, `/health`). Customers authorize by ownership, not
-    permissions.
-- **Acceptance:** each of the 54 workforce pairs — plus any workforce pair
-  added before DC1 closes — is enforced through its mapped permission; for
-  each, the allowed roles equal the O3.5 policy for that permission; the 36
-  customer/public/shared pairs keep their current behaviour exactly (O3.1
-  baseline unchanged for them); no route reads a role, branch or organization
-  from request data.
-- **Depends on:** AUTH-006, AUTH-007, AUTH-010, AUTH-011.
+  membership-aware context and the approved policy instead of `users.role`.
+  Access for today's ADMIN and STAFF is unchanged (the O3.1 route baseline
+  passes with every expectation it had, except the deliberate ones listed in
+  AUTH-009/AUTH-012); Owner and Manager now reach exactly their O3.5 policy.
+- **Implementation:** `app/utils/permissions.py::permission_required` now
+  authorizes through `app/services/access.py` (`authorize`, resolved context,
+  memoised per request); all **41 workforce view functions / 55 (rule,
+  method) pairs** carry `@permission_required(<their mapped permission>)`;
+  `require_role` remains only for `customer_required`.
+  `app/routes/account.py` chooses the dashboard from the resolved permissions
+  (it raised HTTP 500 for Owner and Manager before);
+  `app/routes/auth.py` portals admit MANAGER (staff) and OWNER (admin);
+  `app/services/orders.py::CANCELLATION_ACTOR_FOR_ROLE` covers every role.
+- **Verification:** `tests/test_authz_baseline_routes.py` (809 cases, the
+  O3.1 matrix, passing under enforcement),
+  `tests/test_permission_resolution.py` (every workforce pair gated by
+  exactly its mapped permission; no route gated on `users.role`, by AST),
+  `tests/test_service_authorization.py` (Owner/Manager route matrix, the
+  dashboard, the portals), `tests/test_permissions.py` (the decorator answers
+  exactly as `require_role` did for every account class).
+- **Acceptance:** met — each workforce pair is enforced through its mapped
+  permission; the allowed roles equal the O3.5 policy for that permission;
+  the 36 customer/public/shared pairs keep their behaviour exactly; no route
+  reads a role, organization or branch from request data.
+- **Depends on:** AUTH-006, AUTH-007, AUTH-010, AUTH-011 — all met.
 - **Milestone:** DC1.
-
+- **Open / constraints:** the shadow disagreement log's review is the product
+  owner's step (D-AUTH-05) and is not a code dependency any more.
 #### AUTH-009 — Service-level authorization for the O3.1 gap findings
-- **Status:** `BLOCKED` — by AUTH-007 (implementation prerequisite; D-AUTH-02 and D-AUTH-11 were approved 2026-11-17)
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Behaviour:** services refuse unauthorized actors even when a route is
   bypassed.
-- **Implementation:** none; O3.1 pins 11 gaps as `test_gap_*` in
-  `tests/test_authz_baseline_services.py`:
-  `record_ledger_payment` / `refund_ledger_payment` / pricing-settings update /
-  inventory purchase / order status transition / core `checkout` have no actor
-  role check; some services take no actor; an admin can issue a reset code for
-  or deactivate another admin; account services check role but not that the
-  actor is active; staff approval has no service function.
-- **Acceptance:** each gap either closed (its `test_gap_*` test replaced on
-  purpose by a refusal test) or explicitly accepted by the product owner.
-- **Depends on:** AUTH-007, D-AUTH-11. **Milestone:** DC1.
-
+- **Implementation:** `app/services/access.py` is the single entry point
+  (`authorize`, `authorize_actor`, `authorize_target`). Every
+  state-changing workforce service calls it: `payment_ledger` (record,
+  refund), `pricing` (settings, discounts), `orders` (staff entry, status,
+  and the shared `checkout` core), `inventory` (movements, ingredients,
+  recipes), `menu` (availability, categories, items), `tables`,
+  `reservations`, `restaurant`, `accounts`, `organization`. Five services
+  that took no actor now take one; `accounts.set_staff_approval` is new and
+  the `/admin/staff` route calls it instead of writing `staff_approved`
+  itself. `actor=None` means *system* and is accepted only outside an HTTP
+  request (CLI, seeds, migrations).
+- **Verification:** `tests/test_authz_baseline_services.py` — all 11
+  `test_gap_*` findings replaced by `test_closed_*` refusal tests, each
+  naming the gap it replaces; `tests/test_service_authorization.py` re-proves
+  every closure from the attacker's side, Owner and Manager included.
+- **Acceptance:** met — all 11 gaps closed, **zero** accepted (D-AUTH-11);
+  no financial-ledger, payment or account-safety invariant weakened.
+- **Depends on:** AUTH-007, D-AUTH-11 — met. **Milestone:** DC1.
 #### AUTH-010 — HTTP handling of `WorkforceContextError`
-- **Status:** `APPROVED, NOT STARTED` (D-AUTH-04 approved by the product owner 2026-11-17; not implemented)
-- **Behaviour:** what a workforce user sees when their organization context
-  is missing, revoked or inconsistent (today the error is never raised in a
-  request because nothing calls the resolver).
-- **Depends on:** D-AUTH-04. **Milestone:** DC1.
-
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** an authenticated workforce user whose organization context
+  is missing, revoked or inconsistent receives HTTP 403 with exactly
+  "Your workplace access could not be verified. Please contact your
+  administrator." — an HTML page or, for JSON callers, a structured body
+  with `code: "workplace_access_unverified"`. The resolver's reason code and
+  the account id go to the application log only. Anonymous users keep normal
+  authentication behaviour.
+- **Implementation:** `app/utils/errors.py` (application error handlers for
+  `WorkforceContextError` and `PermissionDenied`),
+  `app/templates/errors/workplace_access.html`.
+- **Verification:** `tests/test_service_authorization.py` (HTML page, JSON
+  body, the reason never disclosed, the operator log line, anonymous
+  behaviour), `tests/test_authz_baseline_services.py`
+  (`test_membership_revocation_ends_workforce_access`).
+- **Acceptance:** met per D-AUTH-04; no fallback to compatibility
+  permissions. **Depends on:** D-AUTH-04. **Milestone:** DC1.
 #### AUTH-011 — Shadow evaluation before enforcement
-- **Status:** `APPROVED, NOT STARTED` (D-AUTH-05 approved by the product owner 2026-11-17: shadow evaluation selected; not implemented)
-- **Behaviour:** none user-visible. Shadow evaluation **must** run before
-  enforcement (D-AUTH-05): it computes policy-based decisions alongside
-  today's checks while the existing authorization remains authoritative;
-  shadow decisions never grant or deny a request; disagreements are recorded
-  securely and reviewed (and unexpected ones resolved) before enforcement.
-- **Depends on:** D-AUTH-05. **Milestone:** DC1.
-
+- **Status:** `VERIFIED COMPLETE` for the shadow stage itself (implemented in
+  commit `e472ef0`, CI-verified at that commit); **superseded by AUTH-008**,
+  which made the policy answer authoritative. The MRDR previously recorded
+  this entry as `APPROVED, NOT STARTED` while the code was already live — a
+  documentation lag, corrected here.
+- **Behaviour:** none user-visible. Shadow evaluation ran before enforcement
+  (D-AUTH-05): it computed policy-based decisions alongside the authoritative
+  check, never granted or denied, and recorded disagreements for review.
+- **Implementation:** `app/services/authz_shadow.py`, hooked once in
+  `app/utils/authorization.py::require_role` (`_shadow_check`). Since
+  AUTH-008 workforce routes use `permission_required` and do not shadow;
+  the evaluator, its route map and its recorder remain and are tested
+  directly, and every row already written is preserved.
+- **Verification:** `tests/test_authz_shadow.py` (77).
+- **Acceptance:** met. **Depends on:** D-AUTH-05. **Milestone:** DC1.
 #### AUTH-012 — Target-aware enforcement of R1–R3
-- **Status:** `BLOCKED` — by AUTH-006 (no Owner can exist), AUTH-008, and the D-AUTH-03 technical design (to be approved with the DC1 implementation plan); D-AUTH-03's enforcement direction and D-AUTH-09 were approved 2026-11-17
-- **Behaviour:** an Admin cannot reset, deactivate, revoke or otherwise act
-  on the Owner; Admins manage other Admins only while no Owner exists; once an
-  Owner exists only the Owner manages Admin targets — through all four
-  target-sensitive permissions.
-- **Implementation:** metadata only (`POLICY_RESTRICTIONS` in
-  `app/utils/role_matrix.py`); `app/services/accounts.py` today protects only
-  the last active admin and self-deactivation.
-- **Acceptance:** refusal tests for every (actor, target, permission,
-  owner-exists) combination in R1–R3; the four permissions all covered.
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** an Admin cannot reset, deactivate, revoke, re-role or
+  otherwise act on the Owner; Admins manage other Admins only while no Owner
+  exists; once an Owner exists only the Owner manages Admin targets — through
+  all four target-sensitive permissions. Nobody manages their own account
+  through them, and the Owner cannot revoke their own Owner authority.
+- **Implementation:** `app/services/access.py::authorize_target`
+  (`TargetRefused` names the rule: `self`, `R1_admin_cannot_act_on_owner`,
+  `R3_only_owner_manages_admins`), wired into `app/services/accounts.py`,
+  `app/services/organization.py` and `app/services/workforce.py`. A target
+  counts as Owner or Admin by **either** its global role or a stored
+  membership role (fails closed in the target's favour); "an Owner exists"
+  means an active owner membership on an active account.
+- **Verification:** `tests/test_service_authorization.py` (R1, R2, R3, the
+  self rules, the deactivated-Owner case, Admin-on-Staff/Manager still
+  allowed), `tests/test_workforce_roles.py` (the same rules over role
+  changes), `tests/test_authz_baseline_services.py` (the two O3 Task 1
+  findings, now R2 while no Owner exists and refused once one does).
+- **Acceptance:** met — refusal tests for every (actor, target, permission,
+  owner-exists) combination in R1–R3, over all four permissions.
 - **Depends on:** AUTH-006, AUTH-008, D-AUTH-03, D-AUTH-09. **Milestone:** DC1.
-
 #### AUTH-013 — Enforcement of R5 (Branch Manager discount cap = staff cap)
-- **Status:** `BLOCKED` — by AUTH-006 and AUTH-008
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Behaviour:** a Branch Manager's discounts are capped at the staff cap.
-- **Implementation:** `app/services/pricing.py::apply_discount` chooses the
-  cap from `users.role` (ADMIN 100 %, otherwise staff cap).
-- **Acceptance:** cap chosen from the resolved role; tests for each role.
-- **Depends on:** AUTH-006, AUTH-008, D-AUTH-03. **Milestone:** DC1.
-
+- **Implementation:** `app/services/pricing.py::discount_cap_for(context)` —
+  the cap comes from the **resolved membership role**: organization roles
+  (Owner, Admin) up to 100 %, every branch role to the staff cap in
+  `pricing_settings`. `users.role` is no longer read for the cap.
+- **Verification:** `tests/test_service_authorization.py` (Manager held to
+  the staff cap, Owner and Admin to 100 %, and an ADMIN-global account whose
+  membership says Manager is unresolvable rather than capped),
+  `tests/test_authz_baseline_services.py::test_discount_service_checks_the_permission_and_the_cap`.
+- **Acceptance:** met — cap chosen from the resolved role, tests per role.
+- **Depends on:** AUTH-006, AUTH-008. **Milestone:** DC1.
 #### AUTH-014 — Owner designation and transfer (R4, CLI-only)
-- **Status:** `BLOCKED` — by AUTH-006 (D-AUTH-06 was approved 2026-11-17)
-- **Behaviour:** an operator designates the Owner and transfers ownership from
-  the command line only; no web workflow.
-- **Implementation:** none (`app/cli.py` has `create-admin`,
-  `installation show`, `organization members` — all read-only except
-  `create-admin`).
-- **Acceptance:** to be specified by D-AUTH-06; audited; at most one Owner.
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** an operator designates the Owner and transfers ownership
+  from the command line only; no web workflow.
+- **Implementation:** `app/services/ownership.py` (`designate_owner`,
+  `transfer_ownership`, `current_owner`, `eligible_admins`) and
+  `flask owner show|designate|transfer` in `app/cli.py`. At most one Owner
+  per organization (the service checks, and migration `6c2d9e4f7a13`'s slot
+  index enforces it regardless); only an active, eligible Admin whose
+  membership resolves may become Owner; transfer is atomic, requires the new
+  Owner's username typed again, and demotes the previous Owner to Admin in
+  the same transaction; previous Owner, new Owner, operator, timestamp and
+  reason are recorded in one audit row (`owner_designated`,
+  `owner_transferred`).
+- **Verification:** `tests/test_ownership.py` (16), including a test that no
+  route module reaches the ownership service.
+- **Acceptance:** met per D-AUTH-06; audited; at most one Owner.
 - **Depends on:** AUTH-006, D-AUTH-06. **Milestone:** DC1.
-
 #### AUTH-015 — Owner recovery
-- **Status:** `APPROVED, NOT STARTED` (D-AUTH-06 approved by the product owner 2026-11-17; not implemented)
-- **Behaviour:** what happens when the Owner account is lost, deactivated or
-  its holder leaves.
-- **Depends on:** D-AUTH-06. **Milestone:** DC1.
-
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** when the Owner account is lost or deactivated, an operator
+  moves Owner authority to an existing eligible Admin from the command line
+  (`flask owner recover`), whatever the current Owner's state; the former
+  Owner is demoted to Admin. **If no eligible Admin exists it stops** and
+  says supervised recovery is required — it never creates an account and
+  never bypasses eligibility.
+- **Implementation:** `app/services/ownership.py::recover_ownership`;
+  audit event `owner_recovered` with the same five recorded facts.
+- **Verification:** `tests/test_ownership.py` (recovery from a deactivated
+  Owner; the no-eligible-Admin stop).
+- **Acceptance:** met per D-AUTH-06. **Depends on:** D-AUTH-06. **Milestone:** DC1.
 #### AUTH-016 — Branch Manager assignment and recognition
-- **Status:** `BLOCKED` — by AUTH-006 and AUTH-008 (implementation prerequisites, as recorded under *Depends on*; D-AUTH-07 was approved 2026-11-17)
-- **Behaviour:** an authorized user makes a staff member a Branch Manager (or
-  revokes it); the manager then holds the O3.5 manager permissions.
-- **Implementation:** none; the resolver rejects a stored `manager`
-  (`role_mismatch`).
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** an authorized Owner or Organization Admin makes a staff
+  member a Branch Manager (or moves them back), and the manager then holds
+  the O3.5 manager permissions.
+- **Implementation:** `app/services/workforce.py::change_role` — one
+  transaction moves `users.role`, the membership's organization role and
+  every assignment's branch role together, by the same rule account creation
+  uses, so the account always resolves afterwards; one
+  `workforce_role_changed` audit row (migration `7d3e1f5a9c20`). Authorized
+  by `branch.members.manage` (Staff ↔ Manager) or
+  `organization.admins.manage` (to or from Admin), with the AUTH-012 target
+  rules. The Owner role is never assignable here (AUTH-014).
+- **Verification:** `tests/test_workforce_roles.py` (26).
+- **Acceptance:** met per D-AUTH-07 — membership plus explicit branch
+  assignment determine authority; no self-promotion; audited.
 - **Depends on:** AUTH-006, AUTH-008, D-AUTH-07. **Milestone:** DC1.
-
 #### AUTH-017 — Workforce management UI (memberships and branch assignments)
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** an authorized admin views, adds, revokes and reinstates
-  memberships and branch assignments from the web interface.
-- **Exists:** services `add_member`, `assign_branch`, revoke/reinstate (audited,
-  atomic) in `app/services/organization.py`; read-only `flask organization
-  members`; enrollment on invite/`create-admin`. Verified by
-  `tests/test_organization.py` (e.g.
-  `test_revoking_a_membership_revokes_its_assignments_atomically`).
-- **Remains:** any UI or write command; authorization through the policy
-  (`organization.members.manage`, `branch.members.manage`) with R1–R3.
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** an authorized admin views accounts and changes a workforce
+  member's role from the web interface; memberships and branch assignments
+  are managed by the audited services behind it.
+- **Implementation:** `POST /admin/accounts/<id>/role`
+  (`app/routes/admin_accounts.py`) and the role selector in
+  `app/templates/admin/accounts.html`, over
+  `app/services/workforce.py::change_role`; the existing O2 services
+  (`add_member`, `assign_branch`, revoke/reinstate) now authorize their actor
+  and their target (AUTH-009/012).
+- **Verification:** `tests/test_workforce_roles.py` (the page offers exactly
+  the assignable roles, never Owner, never for your own account; the route is
+  gated; a refused change writes nothing),
+  `tests/test_authz_baseline_routes.py` (the new route in the O3.1 matrix).
+- **Acceptance:** met for role management. **Open / constraints:** a
+  dedicated membership/assignment management screen is not built; the
+  services and the role selector cover the approved workflow.
 - **Depends on:** AUTH-008, AUTH-012. **Milestone:** DC1.
-
 #### AUTH-018 — Branch-scoped authorization
-- **Status:** `BLOCKED` — by AUTH-008
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Behaviour:** branch-scoped permissions apply to the branch the actor is
   assigned to.
-- **Implementation:** one installation = one organization + one branch (O1);
-  operational tables carry no branch id, so every branch-scoped check is
-  currently trivially "this branch".
-- **Depends on:** AUTH-008. **Milestone:** DC1 (the local single-branch
-  form). Any branch scoping of operational *data* is a separate entry,
-  ORG-005 (DC9), not a second milestone for this one. D-ORG-01 governs
-  ORG-005; it does not gate AUTH-018 or DC1.
-
+- **Implementation:** `app/utils/permissions.py::permissions_for` refuses a
+  branch-scoped permission when the context carries no branch, and
+  `app/services/auth_context.py` refuses an assignment to any branch but
+  this installation's (`wrong_branch`). One installation = one organization
+  + one branch (O1), so every branch-scoped check is "this branch"; no
+  operational table carries a branch id (that is ORG-005, undecided).
+- **Verification:** `tests/test_permission_resolution.py` (18 branch-scoped
+  permissions × branch present/absent; branch roles never hold
+  organization-scoped permissions), `tests/test_auth_context.py`
+  (`wrong_branch`).
+- **Acceptance:** met in the local single-branch form. **Depends on:**
+  AUTH-008. **Milestone:** DC1.
 #### AUTH-019 — Policy representation once it decides access
-- **Status:** `NOT DECIDED`
+- **Status:** `NOT DECIDED` (D-AUTH-08 open, non-blocking) — proceeding
+  under the explicit trust statement in `docs/SECURITY.md` §4.3, as that
+  decision allows.
 - **Behaviour:** none; whether frozen dataclasses and module constants remain
-  adequate when runtime authorization depends on them.
+  adequate now that runtime authorization depends on them.
 - **Depends on:** D-AUTH-08. **Milestone:** DC1.
-
----
-
-### D.2 CUST — Customer application
-
 #### CUST-001 — Customer registration, sign-in and password change
 - **Status:** `VERIFIED COMPLETE`
 - **Behaviour:** public registration (role fixed to customer), sign-in,
@@ -573,13 +701,24 @@ for runtime authorization today:** every route still gates on
 - **Depends on:** D-CUST-01 (channel). **Milestone:** DC2.
 
 #### CUST-003 — Customer profile management
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** a customer views and edits their own account details.
-- **Exists:** `/account/` renders the customer dashboard only; no edit form.
-- **Acceptance:** fields per D-CUST-03; uniqueness rules as registration;
-  audited; cannot change role.
-- **Depends on:** D-CUST-03. **Milestone:** DC2.
-
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** a customer views and edits their own account details at
+  `/account/profile` — username and email.
+- **Implementation:** `app/services/accounts.py::update_own_profile`,
+  `GET/POST /account/profile` (`app/routes/account.py`), `ProfileForm`,
+  `app/templates/account/profile.html`. The **signed-in account is the only
+  subject** — no user id, role or status is read from the request — and the
+  same username pattern, email syntax and uniqueness rules registration uses
+  apply, with the account's own current values excluded from the duplicate
+  check. Audited old → new (`customer_profile_changed`, migration
+  `7d3e1f5a9c20`); the unique indexes remain the backstop against a race.
+- **Verification:** `tests/test_customer_experience.py` (8 for this entry,
+  incl. a posted `role` being ignored and an unchanged save being a no-op).
+- **Acceptance:** met — fields per D-CUST-03 as the schema supports them
+  (username, email); uniqueness as registration; audited; cannot change role.
+- **Open / constraints:** a per-account **language** preference is UX-009 and
+  stays undecided (`users` has no locale column; the switcher is per
+  session). **Milestone:** DC2.
 #### CUST-004 — Menu browsing, categories and dish detail
 - **Status:** `VERIFIED COMPLETE`
 - **Behaviour:** public menu by category in display order, dish detail,
@@ -619,23 +758,34 @@ for runtime authorization today:** every route still gates on
 - **Depends on:** D-CUST-02. **Milestone:** DC10.
 
 #### CUST-007 — In-page dish search
-- **Status:** `IMPLEMENTED, NOT VERIFIED`
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.** (was `IMPLEMENTED, NOT VERIFIED` for lack of a test)
 - **Behaviour:** a search box on `/menu` filters the dishes on the page by
-  name, category, cuisine and diet (client-side).
+  name, category, cuisine and diet (client-side, instant).
 - **Implementation:** `app/templates/menu/index.html` (`#menu-search`,
-  `data-filter`).
-- **Verification:** none found (no test references the filter).
-- **Acceptance:** a test (template or browser) proving the filter and its
-  empty state. **Milestone:** DC2.
-
+  `data-filter`, `data-filter-text`, `#menu-no-match`). The same box is now
+  also the server-side search's input (CUST-008), so it works with and
+  without JavaScript.
+- **Verification:** `tests/test_customer_experience.py::test_the_in_page_filter_hooks_are_still_there`
+  (the hooks and the empty-state target), plus the CUST-008 tests for the
+  no-JavaScript path.
+- **Acceptance:** met. **Milestone:** DC2.
 #### CUST-008 — Server-side search and attribute filters
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** search and filter by dietary type, spice level and cuisine
-  that works without JavaScript and across all pages.
-- **Exists:** server-side category filter only (`?category_id=`).
-- **Acceptance:** allow-listed filter values; empty-state message; works with
-  both languages. **Milestone:** DC2.
-
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** search and filter the menu by dietary type, spice level and
+  cuisine, **without JavaScript** and in both languages.
+- **Implementation:** `app/services/menu.py` — `parse_menu_filters`
+  (allow-listed enum values; unknown values dropped, never queried, never
+  echoed back) and `list_public_menu_items(category_id, filters)`, which
+  always starts from `public_menu_query()` so no filter can widen what is
+  public. The search matches item and category names and descriptions **and
+  their translation rows** (CUST-005), with `%` and `_` escaped so a
+  shopper's characters are literal. `/menu` is a plain GET form that
+  re-renders only the filters actually applied; the empty state distinguishes
+  "no dish matches" from "nothing available".
+- **Verification:** `tests/test_customer_experience.py` (16 for this entry,
+  incl. wildcard escaping, an unknown value being dropped, a sold-out item
+  never appearing, and the controls keeping applied values).
+- **Acceptance:** met. **Milestone:** DC2.
 #### CUST-009 — Dietary preferences and recommendations
 - **Status:** `VERIFIED COMPLETE`
 - **Behaviour:** customers save preferences; deterministic TF-IDF
@@ -648,15 +798,21 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### CUST-010 — Session cart
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** add/update/remove/clear items; quantities bounded.
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** add/update/remove/clear items; quantities bounded; **the
+  cart survives signing in**.
 - **Exists (verified):** `app/routes/cart.py`, `app/services/cart.py`;
   `tests/test_orders.py` tests 1–10, 26.
-- **Remains:** the anonymous cart is discarded on login (STATUS known issue
-  #3).
-- **Acceptance:** an anonymous cart survives sign-in (merge rule to be stated
-  in the milestone plan). **Milestone:** DC2.
-
+- **Implementation (DC2):** `app/utils/cart.py::merge_carts` and the carry in
+  `app/utils/authorization.py::login_user` — the cart is preserved across the
+  session reset exactly as the locale is, then re-bounded
+  (`MAX_QUANTITY_PER_ITEM`, `MAX_DISTINCT_ITEMS`). Per item the larger
+  quantity wins, never the sum. The cart carries only ids and quantities,
+  re-resolved against the live menu on every read, so it grants nothing and
+  a sold-out line still cannot reach checkout.
+- **Verification:** `tests/test_customer_experience.py` (8 for this entry).
+- **Acceptance:** met — an anonymous cart survives sign-in; the merge rule is
+  stated above. Closes STATUS known issue #3. **Milestone:** DC2.
 #### CUST-011 — Checkout with server-side pricing and tax
 - **Status:** `VERIFIED COMPLETE`
 - **Behaviour:** customer checkout with source `takeaway` or `online`
@@ -686,35 +842,56 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### CUST-013 — Live order status
-- **Status:** `PARTIALLY IMPLEMENTED`
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Behaviour:** the customer's order page updates as the kitchen and staff
   move the order on.
-- **Exists:** status shown on page load
-  (`tests/test_staff_orders.py::test_7_customer_sees_own_order_status`).
-- **Remains:** automatic update; no refresh or polling on
-  `orders/detail.html`.
-- **Depends on:** D-UX-02. **Milestone:** DC2.
-
+- **Implementation:** `app/templates/orders/detail.html` refreshes every 30 s
+  **while the order is still active**, and stops at `completed`/`cancelled`
+  so a finished page does not keep polling. The same lightweight mechanism
+  the kitchen board uses (D-UX-02, approved 2026-11-19: no new
+  infrastructure, works with no JavaScript).
+- **Verification:** `tests/test_customer_experience.py` (an active order
+  refreshes; a completed and a cancelled one do not).
+- **Acceptance:** met. **Milestone:** DC2.
 #### CUST-014 — Customer payment history
-- **Status:** `PARTIALLY IMPLEMENTED`
+- **Status:** `DELIVERED` (DC12)
 - **Behaviour:** a customer sees what they paid and what was refunded.
-- **Exists:** `orders/detail.html` lists the order's ledger *payment* entries
-  and a payment badge; verified indirectly by ledger route tests.
-- **Remains:** ledger refund entries are not listed to the customer (only the
-  legacy `order.payment.refunded_amount`); no cross-order payment history
-  view.
-- **Depends on:** FIN-005 for balance semantics. **Milestone:** DC2.
+- **Implementation:** `app/templates/orders/detail.html` lists the order's
+  ledger payment **and refund** entries (the refund listing landed with
+  FIN-005/DC6; the entry below recorded it as missing after it existed).
+  The cross-order view is new in DC12:
+  `app/services/payment_ledger.py::payment_history_for_user` and
+  `GET /orders/payments` (`app/routes/orders.py`,
+  `app/templates/orders/payments.html`), reachable from the top navigation
+  and from the orders page.
+- **Deliberate limits:** ownership is enforced inside the query, joined
+  through the order, as `get_order_for_user` does it; **payments and refunds
+  only**, because adjustments and corrections (FIN-004) are staff-side
+  bookkeeping, not a customer-facing fact; and **no customer-level total**,
+  which is FIN-007 and depends on the undecided **D-FIN-05**.
+- **Verification:** `tests/test_customer_payment_history.py` (8) — the
+  listing, the ownership boundary, the exclusion of FIN-004 entries, the
+  absence of any aggregate, paging, the empty state and the signed-out case.
+- **Depends on:** FIN-005 for balance semantics (approved, D-FIN-01).
+  **Milestone:** DC2, completed DC12.
 
 #### CUST-015 — Outstanding balance visibility
-- **Status:** `PARTIALLY IMPLEMENTED`
+- **Status:** `VERIFIED COMPLETE` (corrected in DC12 — the entry below was
+  stale: the work landed with FIN-005/DC6 once D-FIN-01 was approved)
 - **Behaviour:** a customer sees how much of an order remains unpaid.
-- **Exists:** "Partially paid" badge
-  (`app/templates/partials/_payment_badge.html`).
-- **Remains:** the amount due on an order is shown only on the staff page
-  (`staff/order_detail.html`), not to the customer. This entry covers the
-  per-order balance; a customer-level total (FIN-007) is shown only if
-  D-FIN-05 approves one.
-- **Depends on:** D-FIN-01 (order balance rules). **Milestone:** DC2.
+- **Implementation:** `app/templates/orders/detail.html` shows "Paid so far"
+  and "Still to pay" from `order.total - order.amount_settled` — the same
+  ledger-derived figure the staff page uses (FIN-008) — and names the
+  balance on a completed order with "settle with our staff";
+  `app/templates/partials/_payment_badge.html` carries the badge. This entry
+  covers the **per-order** balance; a customer-level total (FIN-007) is
+  shown only if **D-FIN-05** approves one, and deliberately appears nowhere
+  today, including on the new payment-history page (CUST-014).
+- **Verification:** `tests/test_order_balances.py` (12), which asserts the
+  four interfaces agree; `tests/test_customer_payment_history.py` asserts no
+  aggregate balance leaked onto the cross-order view.
+- **Depends on:** D-FIN-01 (approved 2026-11-19). **Milestone:** DC2,
+  corrected DC12.
 
 #### CUST-016 — Customer-initiated payment (incl. partial)
 - **Status:** `NOT DECIDED`
@@ -748,14 +925,30 @@ for runtime authorization today:** every route still gates on
   **Milestone:** DC2.
 
 #### CUST-019 — Responsive customer interface
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** every customer page usable on phone and desktop.
-- **Exists (verified):** M6.1 design system, M6.2 mobile layouts for
-  cart/checkout/order history — `tests/test_m6_design.py`,
-  `tests/test_m6_2_responsive.py`.
-- **Remains:** an audit of the remaining customer pages (menu detail,
-  reservations, preferences, account) against the same standard.
-- **Milestone:** DC10.
+- **Status:** `DELIVERED; RENDERED IN A BROWSER (DC15), DEVICE CHECK OUTSTANDING` (DC10, DC15)
+- **Behaviour:** every customer page is usable on a phone and on a desktop.
+- **Exists (verified earlier):** the M6.1 design system and M6.2 mobile
+  layouts for cart, checkout and order history —
+  `tests/test_m6_design.py`, `tests/test_m6_2_responsive.py`.
+- **What DC10 added:** the audit of the pages that were outstanding — the
+  menu, menu detail, reservations and the booking form, the account pages,
+  preferences, orders, the cart and recommendations — each fetched and
+  checked against the same structural standard as the staff and admin
+  interfaces (the responsive shell, the viewport, a reflowing layout, and
+  no table able to overflow). The sweep covers every template, so these
+  pages cannot regress silently and a new customer page is audited without
+  anybody adding it to a list.
+- **What DC15 added:** the customer journey was driven in Chrome on
+  2026-11-21 — sign in, menu, add to cart, cart, checkout, **order #1
+  placed**, order detail — with a clean console on every page. Nothing was
+  wrong with it; the defect that pass found was on an admin page (UX-012,
+  known issue #53).
+- **Outstanding, and not claimed:** no customer page has been laid out at
+  390 px or 768 px. The browser pass ran at the only viewport available to
+  it, 1265 x 575 CSS px (`docs/TECHNICAL_RISKS.md` section 6), and the
+  check on a real phone stands.
+- **Verification:** `tests/test_responsive_and_empty_states.py`.
+  **Milestone:** DC10, DC15.
 
 #### CUST-020 — Customer dashboard
 - **Status:** `VERIFIED COMPLETE`
@@ -825,23 +1018,60 @@ for runtime authorization today:** every route still gates on
   FIN-005.
 
 #### POS-005 — Open-order editing (add/remove items)
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** staff add or remove items on an open order (STATUS: "No
-  'add items to an open order'").
-- **Exists:** nothing; an order's items are fixed at checkout.
-- **Acceptance:** rules from D-POS-03 (which statuses, kitchen visibility of
-  changes, re-pricing, interaction with discounts and payments already taken,
-  stock); audited; totals recomputed server-side.
-- **Depends on:** D-POS-03, D-FIN-01, D-FIN-02. **Milestone:** DC3.
+- **Status:** `DELIVERED` (DC3)
+- **Behaviour:** staff add, remove or re-quantify lines on an open order; the
+  order is re-priced server-side and the kitchen sees that it changed.
+- **Implementation:** `app/services/orders.py` — `can_edit_items`,
+  `add_order_item`, `remove_order_item`, `change_item_quantity`, `_reprice`;
+  routes in `app/routes/staff_orders.py`; UI in `staff/order_detail.html`.
+  New column `orders.items_changed_at` (migration `8e4f2a6b1d37`).
+- **Rules applied (D-POS-03 was never specified — these are the assumptions,
+  derived from existing invariants, and need product-owner confirmation):**
+  1. *Statuses:* PENDING, CONFIRMED and PREPARING only. READY means the food
+     is plated; COMPLETED and CANCELLED are final.
+  2. *Money:* refused once `amount_settled > 0` ("Refund the payment
+     first") — editing a part-paid bill would silently change what someone
+     already paid against.
+  3. *Discounts:* refused once `discount_amount > 0` ("Remove the discount
+     first"), because a discount was authorised against a specific subtotal
+     (R5, FIN-002).
+  4. *Re-pricing:* subtotal, tax and total are recomputed from the order's
+     **own snapshotted `tax_rate`**, never today's setting, so an edit cannot
+     retroactively re-tax an order.
+  5. *Last line:* an order must keep at least one item; emptying it is a
+     cancellation, which has its own route, reason and audit.
+  6. *Stock:* untouched. INV-004 deducts once at completion, from whatever
+     lines the order has then — asserted directly in
+     `tests/test_pos_workflow.py`.
+  7. *Kitchen:* `items_changed_at` drives an "Items changed" flag on the
+     board (KITCHEN-005), because the cook may have started already.
+- **Audit:** `order_items_changed` with the action, the item and the new
+  total.
+- **Verification:** `tests/test_pos_workflow.py` (57 cases in the module),
+  including each refusal, the re-pricing arithmetic, the last-line rule and
+  the stock assertion. **Milestone:** DC3.
 
 #### POS-006 — Order notes and special instructions
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** notes per order (and/or per item) entered by customer or
-  staff, shown to staff and kitchen (STATUS known issue #37).
-- **Exists:** no notes column on `orders` or `order_items`.
-- **Acceptance:** length-bounded, escaped, visible on staff detail and kitchen
-  board; scope (order vs item, who may enter) to be stated in the milestone
-  plan. **Milestone:** DC3.
+- **Status:** `DELIVERED` (DC3)
+- **Behaviour:** a note on the whole order and a note on any line, entered by
+  staff, shown on the staff order page and on the kitchen ticket.
+- **Implementation:** `orders.notes` (500) and `order_items.notes` (255),
+  migration `8e4f2a6b1d37`; `set_order_notes` / `set_item_notes` in
+  `app/services/orders.py`; routes in `app/routes/staff_orders.py`; shown in
+  `staff/order_detail.html`, `kitchen/board.html` and on the receipt.
+- **Scope decided here:** staff-entered only. A customer-entered note would
+  need a decision about who may change it and whether the kitchen should
+  trust it, and CUST-018 (customer notifications) is undecided, so the
+  customer path is deliberately not built.
+- **Rules:** trimmed; an empty note clears it; bounded at 500/255 with a
+  refusal message naming the limit; refused once the order is COMPLETED or
+  CANCELLED ("cannot be annotated"); no-op writes are not audited.
+- **Safety:** Jinja autoescaping only, no `|safe` — asserted on both the
+  staff page and the kitchen board.
+- **Audit:** `order_notes_changed` with the scope (order or item).
+- **Verification:** `tests/test_pos_workflow.py`,
+  `tests/test_kitchen_display.py`. Closes STATUS known issue #37.
+  **Milestone:** DC3.
 
 #### POS-007 — Customer lookup and attribution at the POS
 - **Status:** `NOT DECIDED`
@@ -881,20 +1111,96 @@ for runtime authorization today:** every route still gates on
   AUTH-013.
 
 #### POS-010 — Receipts and bill printing
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** print a bill/receipt for an order (STATUS: "receipts" absent).
-- **Exists:** no receipt template or print stylesheet.
-- **Acceptance:** contents and format per D-POS-02; amounts from the ledger
-  and price snapshots; reprint possible; audited if required.
-- **Depends on:** D-POS-02, D-FIN-01/D-FIN-02 (bill per order or per visit).
-  **Milestone:** DC3.
+- **Status:** `DELIVERED` (DC3; numbering and paper width DC13)
+- **Behaviour:** a printable bill for one order, reprintable at any time, on
+  either a 58 mm or an 80 mm thermal roll.
+- **Implementation:** `GET /staff/orders/<id>/receipt` (`ORDERS_VIEW`) →
+  `app/templates/staff/receipt.html`, a standalone page with a scoped
+  `@media print` block, plus `app/static/js/receipt.js`.
+- **Contents:** restaurant name and contact from the
+  profile; order number, placed-at, type and table; printed-at; each line
+  with its **snapshot** name, unit price, quantity, line total and note;
+  subtotal, discount (with reason), tax at the order's own rate, total; then
+  every ledger entry — payments, refunds and corrections — the settled total
+  and any balance due.
+- **Numbering — owner-approved, D-POS-02, 2026-11-20:** the order id **is**
+  the bill number, printed as `Bill / order #<id>`. There is deliberately
+  **no separate invoice sequence and no gapless numbering**, so nothing
+  allocates a number, a reprint prints the same number, and the paper can
+  never disagree with the database. The owner was told before deciding that
+  retrofitting a gapless series after real bills exist means deciding
+  retrospectively what number those bills carried; the decision stands.
+- **Paper width — owner-approved, D-POS-02, 2026-11-20:** both thermal roll
+  sizes, **58 mm and 80 mm**, selected per installation at
+  `/admin/settings/restaurant` and stored on
+  `restaurant_profile.receipt_paper_width` (migration `c3a9e5d17f64`,
+  `NOT NULL`, server default `80mm` — the layout the bill already had, so no
+  existing installation changes). `app/services/receipt.py` holds the two
+  layouts; the receipt's `@page` box is sized to the roll's **printable**
+  width (58 → 48 mm, 80 → 72 mm) because a thermal head cannot reach the
+  edge of the roll and the right-hand column is every money value on the
+  bill. `?paper=58mm` / `?paper=80mm` previews the other roll and **writes
+  nothing**; an unrecognised value falls back to the configured width rather
+  than failing the page. Both layouts carry the same information — nothing
+  is dropped to make the narrow roll fit — and the narrow layout steps the
+  type down while keeping the totals largest and above a legibility floor.
+- **Legally required fields — still unresolved, and the pilot blocker.**
+  The owner has **not** established which tax identification or other
+  statutory fields apply. Nothing is assumed: no PAN/VAT or other identifier
+  field was added, because adding one would imply a decision nobody has
+  made, and **no claim is made that this receipt is legally compliant**. It
+  requires verification with an appropriate Nepal tax authority or a
+  qualified accountant **before the first real restaurant pilot**.
+  **D-POS-02 therefore remains open** and must not be closed on the strength
+  of the two parts above.
+- **DC15 — both layouts rendered in a real browser.** On 2026-11-21 the
+  receipt for order #1 was opened in Chrome at `?paper=58mm` and
+  `?paper=80mm`. The 58 mm page is visibly the narrower of the two; both
+  carry the same rows; every money value sits inside the printable box with
+  the right-hand column intact; the bill number reads `#1`, the order id,
+  with nothing resembling an invoice sequence on the page; the preview link
+  to the other roll and the footer naming the configured roll both render;
+  and the console was clean, so `app/static/js/receipt.js` loads and runs
+  without complaint under the CSP. This is page geometry confirmed by a
+  renderer rather than by a stylesheet assertion — it is **still not** a
+  printer test.
+- **Guarantees:** every figure comes from the order's own snapshots and the
+  payment ledger, so a reprint months later shows **what was charged**, not
+  what today's menu or tax rate would charge — asserted by changing the tax
+  setting and reprinting. Reprinting writes nothing: no state, no audit row.
+  CSP-safe — the print button is enabled by a static script, not an inline
+  handler, and the page works without JavaScript via the browser's own print
+  command.
+- **Scope:** one order per bill. Split bills and visit tabs are FIN-006,
+  which is **not approved** (D-FIN-01/D-FIN-02, per-order design).
+- **Not covered:** a till/thermal printer driver, and **physical printer
+  verification**. The browser print dialog is still the mechanism; nothing
+  here speaks ESC/POS. Supporting both paper widths is a page-geometry
+  change, **not** evidence that either layout prints correctly on a real
+  device — no printer has been tested, and the standard printable widths
+  for the two rolls are taken as given rather than measured. Real-hardware
+  verification stays outstanding (class E).
+- **Verification:** `tests/test_pos_workflow.py`,
+  `tests/test_receipt_paper_width.py` (47),
+  `tests/test_receipt_paper_width_migration.py` (12).
+  **Milestone:** DC3; numbering and paper width DC13.
 
 #### POS-011 — Live operational updates for staff
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** the staff order queue and table board update without manual
-  reload.
-- **Exists:** none on staff pages (only the kitchen board refreshes).
-- **Depends on:** D-UX-02. **Milestone:** DC3.
+- **Status:** `DELIVERED` (DC3)
+- **Behaviour:** the active staff order queue and the table board refresh
+  without a manual reload.
+- **Implementation:** `<meta http-equiv="refresh" content="30">` on the
+  active queue view and on `tables/board.html` — the same mechanism the
+  kitchen board has used since KITCHEN-003.
+- **Deliberate limits:** the history view (`?status=all`) does **not** poll,
+  because an admin reading back through orders should not have the page move
+  under them. No WebSocket or SSE: D-UX-02 (the live-update mechanism) is
+  settled as "a lightweight mechanism", and a 30 s meta refresh needs no
+  process, no Redis and no reconnect logic. If sub-second updates are ever
+  required, this is the single place to change.
+- **Verification:** `tests/test_pos_workflow.py`,
+  `tests/test_kitchen_display.py` (including that nothing scripts the
+  reload). **Milestone:** DC3.
 
 #### POS-012 — Staff sold-out control
 - **Status:** `VERIFIED COMPLETE`
@@ -917,11 +1223,26 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### POS-014 — Staff order queue pagination
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** staff can reach every relevant order, not only the newest.
-- **Exists:** queue is unpaginated (STATUS known issues #12/#39).
-- **Remains:** pagination or filtering that keeps every active order visible.
-  **Milestone:** DC3.
+- **Status:** `DELIVERED` (DC3)
+- **Behaviour:** staff reach every order through a bounded, filtered queue.
+- **Implementation:** `list_orders_for_staff_page` and
+  `list_orders_for_user_page` in `app/services/orders.py` over the shared
+  `app/utils/paging.py` (`Page`, `coerce_page`, `paged`); filters for
+  active / unpaid / all, by status, by table and by order number;
+  `staff/order_list.html` renders the controls and the pager.
+- **Why it matters beyond paging:** this **removes the unbounded
+  `list_orders_for_staff` from every page that rendered it** — a query whose
+  cost grew with the restaurant's whole history, and a direct NFR-001
+  obstacle.
+- **Rules:** page size clamped (default 50, maximum 200), so a hand-edited
+  `?page_size=` cannot force a full-table read; one row is fetched beyond
+  the page to learn whether a next page exists, avoiding a `COUNT(*)`; an
+  unusable `?page=` falls back to page 1 rather than erroring; an unknown
+  status filter falls back to *active*; the search escapes `%` and `_`.
+- **Verification:** `tests/test_pos_workflow.py` — including that every
+  order is reachable by walking the pager, and that a filter survives
+  paging. Contributes to closing STATUS known issues #12/#39 (the admin
+  halves are ADMIN-017). **Milestone:** DC3.
 
 ---
 
@@ -953,24 +1274,49 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### KITCHEN-003 — Automatic refresh
-- **Status:** `IMPLEMENTED, NOT VERIFIED`
+- **Status:** `DELIVERED` (DC4 — verified)
 - **Behaviour:** the board reloads every 30 s.
 - **Implementation:** `<meta http-equiv="refresh" content="30">` in
   `kitchen/board.html`.
-- **Verification:** none found.
-- **Acceptance:** a test asserting the refresh; mechanism may change under
-  D-UX-02. **Milestone:** DC4.
+- **Verification:** `tests/test_kitchen_display.py` — the tag is present, and
+  nothing scripts the reload, so a kitchen display with scripting off or a
+  failed asset fetch still follows the floor. (Previously implemented with
+  no test; this closes that gap.) **Milestone:** DC4.
 
 #### KITCHEN-004 — New-order notification
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** the kitchen is alerted when a new order arrives.
-- **Exists:** none.
-- **Depends on:** D-KIT-02, D-UX-02. **Milestone:** DC4.
+- **Status:** `DELIVERED` (DC4)
+- **Behaviour:** the kitchen is alerted when a new order arrives, rather than
+  having to notice a column change.
+- **Implementation:** a server-rendered banner in `kitchen/board.html`
+  showing how many orders are unconfirmed and how long the oldest has
+  waited, plus the count in the page `<title>` so it is visible when the
+  board is not the foreground window. `app/static/js/kitchen.js` adds a
+  brief flash when the count **rises** between refreshes, using
+  `sessionStorage` to remember the previous count per display.
+- **Deliberately not built, and why:** no sound, no bell, no device
+  integration. D-KIT-02 (the form of the alert) is undecided and is
+  hardware- and environment-dependent; a silent failed `audio.play()` would
+  be a worse promise than no promise. The alert is therefore complete with
+  **no** JavaScript and on a display with no speaker; the flash is an
+  enhancement only and honours `prefers-reduced-motion`.
+- **Verification:** `tests/test_kitchen_display.py` — the count tracks
+  confirmations, the banner disappears when nothing is waiting, the title
+  carries the count, and the board has no inline script (CSP
+  `script-src 'self'`). **Milestone:** DC4.
 
 #### KITCHEN-005 — Kitchen-visible order notes
-- **Status:** `BLOCKED` — by POS-006 (no notes exist)
-- **Behaviour:** order/item notes shown prominently on the board.
-- **Milestone:** DC4.
+- **Status:** `DELIVERED` (DC4; unblocked by POS-006)
+- **Behaviour:** order and item notes shown prominently on the board, plus a
+  flag when a ticket was edited after the cook started it.
+- **Implementation:** `kitchen/board.html` renders `order.notes` as a
+  highlighted `qj-kot__note` on the ticket and each `item.notes` as a
+  `qj-kot__item-note` beside its dish; `orders.items_changed_at` (POS-005)
+  drives an "Items changed" flag, because a cook who has already started
+  needs to know the ticket moved under them.
+- **Safety:** notes are escaped by Jinja autoescaping (no `|safe`) —
+  asserted on the board itself, not only on the staff page.
+- **Verification:** `tests/test_kitchen_display.py`,
+  `tests/test_pos_workflow.py`. **Milestone:** DC4.
 
 #### KITCHEN-006 — Item-level preparation status
 - **Status:** `NOT DECIDED`
@@ -979,12 +1325,27 @@ for runtime authorization today:** every route still gates on
 - **Depends on:** D-KIT-01. **Milestone:** DC4.
 
 #### KITCHEN-007 — Screen-appropriate kitchen layout
-- **Status:** `IMPLEMENTED, NOT VERIFIED`
+- **Status:** `DELIVERED; RENDERED IN A BROWSER (DC15), DEVICE CHECK OUTSTANDING` (DC4, DC15)
 - **Behaviour:** readable on a wall-mounted display.
-- **Implementation:** `kitchen/board.html` ("A wall screen").
-- **Verification:** none specific.
-- **Acceptance:** layout check at the target display size(s) to be named in
-  the milestone plan. **Milestone:** DC4.
+- **Implementation:** `kitchen/board.html` with the `qj-kot`, `qj-kitchen-head`
+  and `qj-kitchen-alert` styles in `app/static/css/app.css`, sized to be read
+  across a kitchen; the alert carries an icon and wording so it does not rely
+  on colour alone.
+- **Verification:** `tests/test_kitchen_display.py` asserts the markup the
+  wall-screen stylesheet targets, that tickets stay oldest-first, and that
+  **no customer name or email appears** — a kitchen screen is visible to
+  everyone in the room.
+- **DC15 — rendered in a real browser.** The board was opened in Chrome on
+  2026-11-21 at 1265 px with a live order on it: the `NEW` and `CONFIRMED`
+  lanes, the ticket card, the waiting time, the three head tiles and the
+  "1 new order" banner all laid out and legible, and the tab title carried
+  the `(1)` count. Console clean. The head tiles use `.qj-kitchen-head`,
+  one of the two regions already protected against the tile-collapse fault
+  that hit the operations report (known issue #53) — so this page was
+  correct before the fix and stayed correct after it.
+- **Outstanding:** the board has not been laid out at a wall-display size,
+  and reading distance is a property of the display rather than of the
+  page, so the device check stands in full. **Milestone:** DC4, DC15.
 
 ---
 
@@ -1041,19 +1402,39 @@ for runtime authorization today:** every route still gates on
   `test_gap_staff_approval_has_no_service_function`) — AUTH-009.
 
 #### ADMIN-005 — Customer management
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** an admin looks up a customer and sees their account, orders,
-  payments and reservations.
-- **Exists:** customers appear in `/admin/accounts` (role filter) and can be
-  deactivated/reset.
-- **Remains:** a customer detail view with history; search.
+- **Status:** `DELIVERED` (DC5)
+- **Behaviour:** an admin finds a customer and sees their account, orders,
+  payments and reservations on one page.
+- **Implementation:** `search_accounts` and `account_history` in
+  `app/services/accounts.py`; `GET /admin/accounts/<id>` →
+  `admin/account_detail.html`; a search box on the accounts list that
+  narrows together with the role filter.
+- **Read-only by design:** every action on an account (deactivate, activate,
+  reset, change role) keeps its own POST route with its own target rules
+  (AUTH-009), so opening a colleague's page can never become a side door to
+  acting on them — asserted directly.
+- **Figures:** lifetime spend and outstanding balance come from the ledger
+  projection `orders.amount_settled` (FIN-001/008), never recomputed. The
+  lists are bounded to the newest 20 of each (NFR-001) while the totals are
+  computed over **every** row in SQL, so a short list never means a wrong
+  total — asserted by comparing a limit of 1 against a limit of 100.
+- **Search safety:** `%` and `_` are escaped, so an admin's characters are
+  literal and cannot widen the search to every account.
+- **Verification:** `tests/test_admin_operations.py` (45 cases in the
+  module), including that staff and customers get 403.
   **Milestone:** DC5.
 
 #### ADMIN-006 — Role and permission management UI
-- **Status:** `BLOCKED` — by AUTH-006 and AUTH-008 (D-AUTH-07 was approved 2026-11-17)
-- **Behaviour:** authorized users assign workforce roles (Admin, Manager,
-  Staff) within the approved policy; role change is absent today (STATUS).
-- **Milestone:** DC5 (after DC1).
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** authorized users assign workforce roles (Organization Admin,
+  Branch Manager, Staff) within the approved policy, at `/admin/accounts`.
+- **Implementation:** delivered with AUTH-016/017 —
+  `POST /admin/accounts/<id>/role`, `app/services/workforce.py`, the role
+  selector in `app/templates/admin/accounts.html`. The Owner role is not
+  assignable in the UI (CLI-only, AUTH-014). Permissions themselves are not
+  editable: the O3.5 policy is the specification (AUTH-005), by design.
+- **Verification:** `tests/test_workforce_roles.py` (26).
+- **Milestone:** DC1 (delivered there rather than DC5, with AUTH-016/017).
 
 #### ADMIN-007 — Menu and category management
 - **Status:** `VERIFIED COMPLETE`
@@ -1131,13 +1512,32 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### ADMIN-013 — Operational reports
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** reports beyond sales — e.g. preparation times, reservations,
-  table turnover — as listed in the milestone plan (scope: "Sales and
-  operational reports").
-- **Exists:** kitchen stats on the board only (KITCHEN-002).
-- **Acceptance:** report list approved by the product owner at milestone
-  start. **Milestone:** DC5.
+- **Status:** `DELIVERED` (DC5)
+- **Behaviour:** reports beyond sales — how service went, as distinct from
+  what it took.
+- **Implementation:** `build_operations_report` in `app/services/sales.py`;
+  `GET /admin/reports/operations` → `reports/operations.html`, with the same
+  range controls as the sales statement and cross-linked both ways so the
+  period is preserved.
+- **The three reports, and why only these three:** each is built **solely
+  from rows the application already writes**, so every figure could be
+  counted by hand from the same rows:
+  1. *Kitchen preparation* — from the KITCHEN-002 timestamps: how many
+     orders were timed, the average and slowest durations, and how many took
+     longer than 30 minutes (`LATE_PREPARATION_MINUTES`).
+  2. *Table turnover* — orders and money per table, over **completed orders
+     only**, because a cancelled order turned no table. An order with no
+     table (online, takeaway) is excluded rather than overstating how hard
+     the room worked.
+  3. *Reservation outcomes* — booked, honoured, cancelled, no-shows and
+     guest counts, by status.
+- **Honesty rule:** nothing is estimated or modelled. An order that never
+  started cooking has no duration and is not counted; a quiet period reports
+  zero and `None`, not a guess. Ingredient-cost valuation and profit remain
+  **excluded** (§ excluded scope), so this is not a margin report.
+- **Verification:** `tests/test_admin_operations.py`, including the late
+  threshold, the completed-only rule, the no-table rule, an empty period and
+  that the page writes nothing. **Milestone:** DC5.
 
 #### ADMIN-014 — Audit history view
 - **Status:** `VERIFIED COMPLETE` (reclassified in the v1.0 correction pass
@@ -1170,12 +1570,26 @@ for runtime authorization today:** every route still gates on
 - **Depends on:** D-UX-01. **Milestone:** DC5.
 
 #### ADMIN-017 — Paginated admin lists
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** admins can reach every payment and audit row, not only the
+- **Status:** `DELIVERED` (DC5)
+- **Behaviour:** admins reach every payment and audit row, not only the
   newest page.
-- **Exists:** `/admin/payments` and `/admin/audit` use `.limit(PAGE_SIZE)`
-  with no paging (STATUS known issues #12/#39).
-- **Remains:** paging/filtering. **Milestone:** DC5.
+- **Implementation:** `app/utils/paging.py` — extracted from POS-014 so
+  there is one paging contract, not two — applied to `/admin/payments`
+  (with a payment-method filter) and `/admin/audit` (with its existing
+  event filter), rendered through the shared `partials/_pager.html`.
+- **Rules:** the pager carries **every current filter** into both links, so
+  paging never silently drops the filter an admin chose; page size is
+  clamped; one row is fetched beyond the page instead of a `COUNT(*)`; a
+  page past the end is an empty page, not an error; both filters are
+  allow-listed, so an unknown value is ignored rather than reaching SQL.
+- **Totals:** the payments page computes "taken" and "refunded" over **all
+  matching rows** in SQL, not the current page — a figure that changed as an
+  admin paged would be worse than no figure. Asserted by comparing page 1
+  with page 2.
+- **Verification:** `tests/test_admin_operations.py`, including that page 2
+  is served, that the controls appear only when there is more than one page,
+  and that both lists stay admin-only. **Closes STATUS known issues #12 and
+  #39.** **Milestone:** DC5.
 
 ---
 
@@ -1199,46 +1613,57 @@ for runtime authorization today:** every route still gates on
 - **Status:** `VERIFIED COMPLETE` — see ADMIN-010.
 
 #### FIN-004 — Ledger corrections and adjustments
-- **Status:** `PARTIALLY IMPLEMENTED`
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Behaviour:** authorized staff correct a mistaken payment or record a
-  standalone adjustment, with reason and audit.
-- **Exists:** schema only — `LedgerEntryType.ADJUSTMENT` / `CORRECTION`,
-  `corrected_amount` projection, CHECKs (`app/models/payment_ledger.py`).
-- **Remains:** service functions, UI, authorization, report treatment.
-- **Depends on:** D-FIN-04. **Milestone:** DC6.
-
+  standalone adjustment, with a reason, on the order page.
+- **Implementation:** `app/services/payment_ledger.py` —
+  `record_ledger_adjustment` (standalone, tied to no payment) and
+  `correct_ledger_payment` (carried on that payment's `corrected_amount`).
+  Both are **new append-only entries**, never an edit; signed either
+  direction; mandatory actor and reason; written under the order-row lock
+  with SQL-computed conditional `UPDATE`s. Bounds: the settled total stays
+  within 0.00–the order total, and a correction can never put a payment's
+  effective amount below what has been refunded against it
+  (`ck_payment_ledger_entries_effective_nonnegative`, enforced at write
+  time as well). Routes `POST /staff/orders/<id>/adjustment` and
+  `POST /staff/orders/<id>/payments/<entry_id>/correction`
+  (`payments.record`), the forms on `staff/order_detail.html`, audit events
+  `ledger_adjustment_recorded` / `ledger_correction_recorded`
+  (migration `7d3e1f5a9c20`).
+- **Verification:** `tests/test_ledger_corrections.py` (21) — the bounds in
+  both directions, the refund interaction, append-only accumulation, the
+  audit rollback, the routes and the refusals.
+- **Acceptance:** met per D-FIN-04 (approved 2026-11-19): who may record
+  them (`payments.record`), with what reason (mandatory) and what limits
+  (the two bounds above); report treatment is FIN-009.
+- **Milestone:** DC6.
 #### FIN-005 — Post-completion order balance (one order)
-- **Status:** `NOT DECIDED`
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
 - **Scope:** the unpaid balance (`total − amount_settled`) of **a single
   order** that reaches `completed`. The aggregate across a customer's orders
   is a different concept — FIN-007.
-- **Current behaviour (evidence):** `_apply_transition`
-  (`app/services/orders.py`) completes an order without checking
-  `amount_settled`; `record_ledger_payment` would still accept a payment on a
-  completed order (it refuses only cancelled orders); but the staff
-  collection form is shown only while the order is not completed or cancelled
-  (`app/templates/staff/order_detail.html`, condition
-  `balance_due > 0 and order.status.value not in ("completed", "cancelled")`),
-  so a balance left at completion cannot be collected from the UI.
-- **Decision needed (D-FIN-01):** may a completed order retain an unpaid
-  balance at all (or must completion require full settlement)? If it may: how
-  the balance is displayed (staff, customer, admin), who may collect it, how
-  the later payment is recorded, and how refunds, corrections and adjustments
-  on such an order are reflected.
-- **Integrity requirement (not negotiable, applies to every option):** a
-  completed order must never silently lose an outstanding financial
-  obligation. Any remaining balance stays traceable to the order and its
-  ledger entries and reconcilable in reports; the ledger
-  (`payment_ledger_entries`, `orders.amount_settled`) remains the only source
-  of payment truth.
-- **Acceptance (once decided):** the chosen rule enforced in the service
-  (not only the template); tests for completion with and without a balance;
-  report figures (`app/services/sales.py`) show any unpaid completed balance
-  explicitly.
-- **Depends on:** D-FIN-01; FIN-004 if corrections are part of the rule.
-- **Milestone:** DC6. (D-FIN-01 is resolved at gate G2, before DC2, because
-  CUST-015 and POS-010 display this balance; that does not move this entry.)
-
+- **Decision (D-FIN-01, approved 2026-11-19):** **retain and collect.** A
+  completed order keeps its balance; it stays collectable by staff and
+  visible to staff, the customer, the admin payments view and the reports
+  until it is settled.
+- **Implementation:** `app/services/payment_ledger.py::record_ledger_payment`
+  accepts payment on a completed order (only a *cancelled* order refuses
+  one) with the same `total − amount_settled` bound;
+  `app/templates/staff/order_detail.html` keeps the collection form on a
+  completed order with a balance and names it;
+  `app/templates/partials/_payment_badge.html` labels such an order
+  "Balance due"; `app/templates/orders/detail.html` shows the customer what
+  is paid and what is left; `app/services/sales.py` reports
+  `outstanding_completed` (the amount) alongside `unpaid_completed` (now
+  every completed order that owes, not only the never-paid ones).
+- **Verification:** `tests/test_order_balances.py` (12) — the balance
+  survives completion and is collectable, overpayment still refused, a
+  refund after completion reopens it, the report figure, and the four
+  interfaces agreeing.
+- **Integrity requirement:** met — the obligation is never silently lost; it
+  stays traceable to the order and its ledger entries and reconcilable in
+  reports, and the ledger remains the only source of payment truth.
+- **Milestone:** DC6.
 #### FIN-006 — Visit/table bills and split bills
 - **Status:** `NOT DECIDED`
 - **Behaviour:** one bill across several orders at a table; splitting a bill
@@ -1261,27 +1686,31 @@ for runtime authorization today:** every route still gates on
 - **Depends on:** D-FIN-05, FIN-005, POS-007. **Milestone:** DC6.
 
 #### FIN-008 — Consistent financial figures across interfaces
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** customer order page, staff order page, admin payments,
-  dashboard and sales report agree for every order.
-- **Exists:** sales report and admin payments read the ledger
-  (`app/services/sales.py` docstring; `admin_views.py`); per-area tests.
-- **Remains:** a cross-interface consistency test; the documented badge gap
-  (a ledger-only order paid then fully refunded reads "Unpaid",
-  `_payment_badge.html`); customer page omits ledger refunds (CUST-014).
-  **Milestone:** DC6.
-
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** the customer order page, the staff order page, the admin
+  payments view, the dashboard and the sales report agree for every order.
+- **Implementation:** all five read the ledger and `orders.amount_settled`.
+  Two gaps closed in DC6: the customer page now lists **refund** entries and
+  the amount still due (it showed neither), and the payment badge no longer
+  reads "Unpaid" for a ledger-only order that was paid and fully refunded
+  (DOC-13) — it reads "Fully refunded", from the ledger. The legacy
+  "Needs reconciliation" branch deliberately still outranks both labels.
+- **Verification:** `tests/test_order_balances.py` — a partly paid completed
+  order and a fully refunded one, asserted across staff page, customer page
+  and report in one test each.
+- **Open / constraints:** the cross-interface tests cover the money figures;
+  stock consistency across interfaces is INT-004.
+- **Milestone:** DC6.
 #### FIN-009 — Financial reporting for refunds/corrections
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Behaviour:** reports show payments, refunds and (once built) corrections.
-- **Exists:** refunds and collected in `/admin/reports` (ADMIN-012).
-- **Remains:** corrections/adjustments once FIN-004 exists.
-- **Depends on:** FIN-004. **Milestone:** DC6.
-
----
-
-### D.7 INV — Inventory completion
-
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** reports show payments, refunds **and** corrections.
+- **Implementation:** `app/services/sales.py` reports `corrections` (signed,
+  summed over completed orders in range) and `corrections_count` as their
+  own figure — never folded into payments or refunds, which would misstate
+  both — surfaced on `/admin/reports`.
+- **Verification:** `tests/test_ledger_corrections.py::test_the_report_shows_corrections_as_their_own_figure`,
+  `tests/test_payments.py::test_report_figures_come_from_payments`.
+- **Depends on:** FIN-004 — met. **Milestone:** DC6.
 #### INV-001 — Ingredients and recipes — `VERIFIED COMPLETE` (see ADMIN-008).
 
 #### INV-002 — Stock movements (purchase, restock, waste, adjustment)
@@ -1296,12 +1725,28 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### INV-003 — Stock movement history view
-- **Status:** `IMPLEMENTED, NOT VERIFIED`
-- **Behaviour:** `/staff/inventory/<id>` shows an ingredient's movements.
-- **Implementation:** `app/templates/inventory/detail.html`.
-- **Verification:** reachability only (`tests/test_authz_baseline_routes.py`,
-  `tests/test_demo_flow.py`); no content test found.
-- **Remains:** content test; paging for long histories. **Milestone:** DC7.
+- **Status:** `DELIVERED` (DC7)
+- **Behaviour:** `/staff/inventory/<id>` shows an ingredient's movements,
+  paged and filterable by type.
+- **Implementation:** `history_page` and `coerce_movement_type` in
+  `app/services/inventory.py` over the shared `app/utils/paging.py`;
+  `inventory/detail.html` gained a type filter and the shared pager.
+- **Why paging mattered here:** the previous `history()` capped at 200 rows
+  with no offset, so a busy ingredient's older movements simply could not be
+  read — and stock history is exactly what you go back to when something has
+  gone wrong.
+- **Also fixed here (a real authorization defect):** the page decided who
+  may record an ADJUSTMENT with `get_current_user().role == Role.ADMIN`, a
+  legacy global-role test left from before membership authorization (DC1).
+  Owner, Admin **and Manager** all hold `INVENTORY_ADJUST`, and
+  `record_movement` has always enforced that permission — so a Manager was
+  offered no adjustment option although the service would have accepted one
+  from them. The page now asks `holds(actor, INVENTORY_ADJUST)`. The service
+  was always right; only the page was wrong.
+- **Verification:** `tests/test_inventory_reporting.py` (36 cases in the
+  module) — reachability by walking the pager, the type allow-list, note
+  escaping, and the Manager/Staff split asserted on the record form rather
+  than on the page as a whole. **Milestone:** DC7.
 
 #### INV-004 — Automatic deduction on completed sales
 - **Status:** `VERIFIED COMPLETE`
@@ -1326,10 +1771,33 @@ for runtime authorization today:** every route still gates on
 - **Acceptance:** met. **Milestone:** done.
 
 #### INV-006 — Inventory and ingredient-usage reports
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** stock levels over time and ingredient usage by period/item.
-- **Exists:** no inventory report (reports cover sales only).
-- **Depends on:** D-INV-01 for any valuation. **Milestone:** DC7.
+- **Status:** `DELIVERED` (DC7)
+- **Behaviour:** per ingredient, over a period: what completed orders
+  consumed, what was wasted, what was bought, what was corrected, how many
+  movements there were, and where stock stands now against its minimum.
+- **Implementation:** `build_inventory_report` in
+  `app/services/inventory.py`; `GET /admin/reports/inventory` →
+  `reports/inventory.html`, with the same range controls as the sales and
+  operations reports and cross-linked to both.
+- **Quantities only — no money, deliberately.** Valuing stock needs a
+  costing method (**D-INV-01, undecided**) and per-purchase prices the
+  application does not record (known issue #36, ingredient costs — excluded
+  scope). A report that invented a value would be worse than one that
+  declines to, so the page says so in plain words and a test asserts no
+  currency appears in the table.
+- **Design notes:** SALE and WASTE are stored as negative changes and
+  reported as the positive amounts a human would say out loud, while an
+  ADJUSTMENT keeps its sign because its direction is the information. Waste
+  is also given as a **share of everything that left the shelf**, since an
+  amount alone says nothing without the throughput behind it. Ingredients
+  with no movements still appear, with zeros, because an owner comparing
+  ingredients needs the quiet ones in the list rather than missing from it.
+  Low stock comes from `Ingredient.is_low`, not a second copy of the
+  threshold rule.
+- **Verification:** `tests/test_inventory_reporting.py` — consumption traced
+  to INV-004's deduction at completion, each movement type reported
+  separately, the waste share, an empty period, out-of-range exclusion, and
+  that the page writes nothing. **Milestone:** DC7.
 
 #### INV-007 — Ingredient costs and stock valuation
 - **Status:** `NOT DECIDED`
@@ -1393,59 +1861,196 @@ same milestone (§H, DOC-11).
   **Milestone:** done.
 
 #### AI-002 — Gemini provider integration
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** the application can call Gemini for business assistance.
-- **Exists:** no cloud AI code.
-- **Acceptance:** separate module; timeouts; no call on any core-operations
-  request path; failure never breaks a page; API key never logged or shown.
-- **Depends on:** D-AI-01, D-AI-02. **Milestone:** DC8.
+- **Status:** `DELIVERED, LIVE CALL NOT VERIFIED` (DC8)
+- **Behaviour:** the application can call Google Gemini for business
+  assistance.
+- **Implementation:** `app/services/ai_provider.py` — the only module that
+  talks to an external AI service. One POST via `urllib` (no new
+  dependency), to a pinned API version rather than "latest".
+- **Acceptance, point by point:**
+  - *Separate module* — yes; the assistant, the route and the page all go
+    through it.
+  - *Timeouts* — every call carries one (`AI_REQUEST_TIMEOUT`, 20 s
+    default). A provider that stops answering cannot hold a worker.
+  - *No call on any core-operations request path* — nothing in orders,
+    payments, kitchen or tables reaches this module; it is entered only
+    from the assistant page when an Owner or Admin asks a question.
+  - *Failure never breaks a page* — every failure mode becomes
+    `AIUnavailable` with a short human reason: no key, off, unreachable,
+    timeout, 401/403, 429, 5xx, other refusal, unparseable response,
+    blocked by the provider's own filter, empty answer. Asserted for each.
+  - *API key never logged or shown* — read from configuration only, sent in
+    an `x-goog-api-key` **header** (never the URL, the part most likely to
+    reach a proxy log), excluded from every exception message, and
+    `redacted()` strips it from any provider text before it could be
+    logged. Tests assert it appears in no error, no reason code and no
+    rendered page.
+- **D-AI-02 (key storage) is undecided**, so the key is read from the
+  environment only: never from the database and never editable through the
+  admin UI, so it cannot be read back out of a page, an export or a backup.
+- **NOT VERIFIED:** no live call to Gemini has ever been made. No API key
+  exists in this environment, so the HTTP layer is verified against a
+  stubbed transport and **nothing here is evidence that the integration
+  works against the real service**. That verification needs a key and
+  remains outstanding.
+- **Verification:** `tests/test_ai_assistant.py` (56 cases in the module).
+  **Milestone:** DC8.
 
 #### AI-003 — AI provider configuration and AI-disabled mode
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** an installation enables/disables cloud AI; disabled is the
-  default and hides AI features.
-- **Exists:** `LLM_ENABLED` governs local Qwen only.
-- **Depends on:** D-AI-02. **Milestone:** DC8.
+- **Status:** `DELIVERED` (DC8)
+- **Behaviour:** an installation enables or disables cloud AI; disabled is
+  the default and the feature is absent.
+- **Implementation:** `AI_ENABLED` (default **false**), `GEMINI_API_KEY`,
+  `GEMINI_MODEL`, `AI_MONTHLY_REQUEST_ALLOWANCE`, `AI_REQUEST_TIMEOUT` and
+  `AI_MAX_OUTPUT_TOKENS` in `config.py`, kept separate from the local-Qwen
+  `LLM_*` settings in every respect: that model is offline with no key,
+  this one leaves the premises and costs money per request.
+- **Two distinct unavailable states, not one.** "Switched off" is a choice
+  someone made; "switched on with no key" is an installation that is not
+  finished. The page names them separately, because telling an owner the
+  wrong one wastes their time.
+- **Off means off:** no key is read, no request is built and nothing is
+  sent. Asserted, including that the outbound transport is never touched.
+- Under test, cloud AI is off and unkeyed (`TestingConfig`), so no test can
+  reach the provider or spend an allowance by accident.
+- **Verification:** `tests/test_ai_assistant.py`. **Milestone:** DC8.
 
 #### AI-004 — Owner/Admin-only AI access
-- **Status:** `BLOCKED` — by AUTH-006/AUTH-008 (no Owner or Organization Admin
-  is recognized at runtime yet)
-- **Behaviour:** only Owner and Organization Admin reach AI features; Managers,
-  Staff and Customers do not.
-- **Acceptance:** permission-gated; denial tests for every other role.
-  **Milestone:** DC8 (after DC1).
+- **Status:** `DELIVERED` (DC8)
+- **Behaviour:** only the Owner and Organization Admin reach AI features;
+  Managers, Staff and Customers do not.
+- **Implementation:** a new permission, `Permission.AI_USE` (`ai.use`),
+  **organization-scoped on purpose**. Branch roles never receive an
+  organization-scoped permission — the rule AUTH-007 established — so
+  Manager and Staff are excluded by that one existing rule rather than by a
+  second list that could drift out of step with it. Granted to `_OWNER` and
+  `_ADMIN`, explicitly denied to `_MANAGER` and `_STAFF`.
+- **Policy counts moved by one each** and every pinned count was updated
+  with the before/after stated: Owner 26/0 → 27/0, Admin 25/1 → 26/1,
+  Manager 14/12 → 14/13, Staff 10/16 → 10/17; the catalog 26 → 27 and the
+  scope split 8/18 → 9/18 (**the branch side is unchanged**, which is the
+  part that matters: no branch role gained anything).
+- `ai.use` is in no compatibility grant, since cloud AI did not exist when
+  that baseline was drawn. `tests/test_permissions.py` records it in
+  `NO_COMPATIBILITY_BASELINE` with the premise asserted, rather than
+  weakening the comparison that protects every other route.
+- **Enforced in the service, not only the route:** `ai_assistant.answer`
+  authorizes its own actor (AUTH-009), so a route is not the only thing
+  between a Manager and the provider. A denial is *not* metered — nothing
+  was spent and no provider was reached.
+- **Verification:** `tests/test_ai_assistant.py` has denial tests for
+  Manager, Staff and Customer on the service and on both route methods,
+  plus the nav link following the permission. **Milestone:** DC8.
 
 #### AI-005 — Restaurant-scoped system instructions
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** every Gemini request carries instructions that confine it to
+- **Status:** `DELIVERED` (DC8)
+- **Behaviour:** every Gemini request carries instructions confining it to
   this restaurant's business assistance.
-- **Depends on:** AI-002. **Milestone:** DC8.
+- **Implementation:** `ai_assistant.system_instruction()` names the
+  restaurant from its own profile and states the rules: answer only
+  questions about running this restaurant; use **only** the figures
+  supplied; say what is missing rather than estimating, extrapolating or
+  inventing a number; amounts are NPR and are not converted; there are no
+  customer records and none may be asked for; do not discuss individual
+  customers or members of staff; decline anything unrelated.
+- Sent as the provider's own `systemInstruction` field rather than
+  prepended to the question, **so a long question cannot displace it**.
+  Temperature 0.2 — low, not zero, because for business analysis an
+  invented figure is the worst possible failure.
+- **Verification:** `tests/test_ai_assistant.py` asserts the instructions
+  travel in their own field and carry each rule. **Milestone:** DC8.
 
 #### AI-006 — Business, sales, menu and operational insights
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** Owner/Admin ask for insights over sales, menu performance and
-  operations.
-- **Depends on:** AI-002, D-AI-01 (what data may leave the premises).
-  **Milestone:** DC8.
+- **Status:** `DELIVERED UNDER A STATED ASSUMPTION` (DC8)
+- **Behaviour:** the Owner or Admin asks for insights over sales, menu
+  performance and operations.
+- **Implementation:** `ai_assistant.build_context()` assembles this month's
+  figures — revenue, order counts and averages, gross/discounts/tax/refunds,
+  orders placed/cancelled/open, outstanding balances, best-selling dishes
+  (a new `sales.top_items()`, computed from order-line **snapshots** so a
+  renamed or re-priced dish still reports what it earned), order types,
+  busiest hours, kitchen preparation times, reservation outcomes, table
+  turnover, and ingredient usage and wastage.
+- **D-AI-01 (what data may be sent) is an open product decision.** Something
+  had to be chosen to build this at all, so the most conservative reading
+  that still answers a business question was taken, and it is stated in the
+  module docstring, on the page itself and here **for the product owner to
+  confirm or narrow**:
+  - aggregates only — period totals, per-dish quantities, turnover counts,
+    stock quantities;
+  - **no personal data of any kind** — no customer or staff name, username,
+    email, phone, order history or reservation; no identifier that could be
+    used to look a person up;
+  - only on request — nothing is sent in the background.
+  `build_context` is the single place this is enforced, and the tests assert
+  that no seeded account's email appears anywhere in the **actual outbound
+  body**, and no username in the figures.
+- The page carries a plain-language "What is sent to Google" disclosure, so
+  an owner knows before typing a question.
+- **Verification:** `tests/test_ai_assistant.py`. **Milestone:** DC8.
 
 #### AI-007 — Usage metering (tokens, requests, model and provider records)
-- **Status:** `APPROVED, NOT STARTED`
+- **Status:** `DELIVERED` (DC8)
 - **Behaviour:** every AI request recorded locally with provider, model,
-  token counts, outcome and actor.
-- **Acceptance:** new table + migration; recorded even on failure; visible to
-  Owner/Admin. **Milestone:** DC8.
+  token counts, outcome and actor; visible to Owner/Admin.
+- **Implementation:** `ai_usage_events` (model `app/models/ai_usage.py`,
+  migration `9b7c3e5d8f21`) and the usage panel on the assistant page.
+- **One row per attempt, written on every path** — succeeded, failed and
+  refused — because a month of timeouts should not look like a quiet month.
+  `REFUSED` (this application declining: off, unkeyed, over allowance) is
+  kept distinct from `FAILED` (the provider or network faulting): one is a
+  budget decision the restaurant made, the other is a fault.
+- **Token counts are nullable and never estimated.** They come from the
+  provider's own `usageMetadata`; a request that never reached it has none.
+  §2.4 of the approved plan forbids fabricating usage, so the column can
+  say "unknown" and the summary adds only what was actually reported.
+- **Neither the question nor the answer is stored.** A question may name a
+  supplier, a member of staff or a commercial problem; keeping it would make
+  this table a second, unguarded copy of that. Asserted directly.
+- `reason` holds a short machine tag (`no_key`, `unreachable`,
+  `over_allowance`…), never prose and never the provider's own message,
+  which could echo the key. Indexed on `created_at`, because the allowance
+  is counted from this table on every request. `actor_id` is RESTRICT: a
+  usage record that cannot say who made the request is not a usage record.
+- No separate audit event: this row already names the actor, time, model and
+  outcome, and a second record of the same facts would need its own
+  CHECK-widening migration to say nothing new.
+- **Verification:** `tests/test_ai_assistant.py`. **Milestone:** DC8.
 
 #### AI-008 — Cost estimates in USD and NPR
-- **Status:** `NOT DECIDED`
+- **Status:** `NOT DECIDED — DELIBERATELY NOT BUILT`
 - **Behaviour:** estimated cost per request and per period.
-- **Depends on:** D-AI-03 (price table and exchange-rate source).
-  **Milestone:** DC8.
+- **Why nothing was built:** estimating cost needs a model price table and a
+  USD→NPR rate, and **D-AI-03 (their source, and how they are updated
+  offline) is undecided**. §2.4 of the approved plan forbids fabricating
+  provider cost data, so no rate was invented and no cost is shown anywhere.
+  Tokens are recorded exactly as the provider reports them (AI-007), which
+  is the input a cost calculation would need once the decision is made.
+- The assistant page says so in plain words, and
+  `tests/test_ai_assistant.py` asserts that **no currency appears** in the
+  usage panel — so this cannot be half-implemented by accident later.
+- **Needs from the product owner:** the price table source, the exchange-rate
+  source, and how both are refreshed on an installation that may be offline.
+- **Depends on:** D-AI-03. **Milestone:** DC8.
 
 #### AI-009 — Graceful offline behaviour
-- **Status:** `APPROVED, NOT STARTED`
+- **Status:** `DELIVERED` (DC8)
 - **Behaviour:** with no internet or no key, AI features show a clear
   "unavailable" state and nothing else is affected.
-- **Acceptance:** tests with the provider unreachable. **Milestone:** DC8.
+- **Implementation:** every provider failure becomes `AIUnavailable` with a
+  reason safe to show; the route catches it, flashes the reason and renders
+  **the same page it would have rendered on success, minus the answer**. An
+  outage therefore looks like a quiet page with an explanation on it, not a
+  broken one.
+- Each state is named rather than lumped together: switched off, no key,
+  allowance used up, provider unreachable, rate-limited, provider error,
+  key rejected, answer declined by the provider's filter.
+- *"nothing else is affected"* is asserted, not asserted-by-implication:
+  after a forced outage the staff queue, kitchen board and sales report are
+  each fetched and must still return 200.
+- **Verification:** `tests/test_ai_assistant.py`, with the provider stubbed
+  unreachable, timing out and returning each error status. **Milestone:**
+  DC8.
 
 ---
 
@@ -1472,60 +2077,111 @@ same milestone (§H, DOC-11).
 - Covered by AUTH-008 – AUTH-018 (not duplicated here).
 
 #### ORG-004 — Organization and branch information in the admin interface
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** authorized users see the installation's organization and
-  branch identity in the UI (today CLI only, `flask installation show`).
-- **Acceptance:** read-only; gated by `organization.view` once AUTH-008 exists.
-- **Depends on:** AUTH-008. **Milestone:** DC9.
+- **Status:** `DELIVERED` (DC9)
+- **Behaviour:** authorized users see the installation's organization,
+  branch and installation identity, and its membership, in the UI — which
+  previously required shell access (`flask installation show`,
+  `flask organization members`).
+- **Implementation:** `app/routes/organization.py` →
+  `admin/organization.html`, reading the same `installation` and
+  `organization` services the CLI reads, so the two cannot disagree.
+- **Read-only, completely.** No form, no POST, one GET route under the
+  prefix — asserted. Every change to this data stays where its authority
+  lives: the identity is created once at installation and never edited
+  through the application; Owner designation, transfer and recovery are
+  **CLI-only** (D-AUTH-06); role changes go through the workforce process on
+  `/admin/accounts/<id>/role` with its own target rules (AUTH-016/017).
+- **Consistency issues are reported, never repaired.** Repairing an identity
+  relationship automatically would be a change no audit could later
+  explain, so the page tells an operator and leaves the rows alone —
+  asserted by breaking an assignment and checking nothing is rewritten.
+- A broken identity renders as an explanation rather than a 500: the
+  administrator who needs to *see* that the identity is unhealthy is exactly
+  the person this page is for.
+- **First use of `organization.view`.** AUTH-007 granted that permission and
+  nothing mapped it, which was recorded at the time as something for the
+  product owner to resolve rather than an invention to make; this is the
+  resolution. `tests/test_permission_resolution.py` now pins that it gates
+  **exactly** this one read-only route, so a second use must be deliberate.
+- Local only: HQ synchronization is deferred (§C.2), so the HQ fields say
+  only whether this installation has ever been linked, and a test asserts
+  that rendering the page makes **no outbound request**.
+- **Verification:** `tests/test_organization_overview.py` (22).
+  **Milestone:** DC9.
 
 #### ORG-005 — Branch data scoping
-- **Status:** `NOT DECIDED`
-- **Behaviour:** whether operational data carries a branch id in this campaign.
+- **Status:** `NOT DECIDED — DELIBERATELY NOT BUILT`
+- **Behaviour:** whether operational data carries a branch id in this
+  campaign.
+- **Why nothing was built:** this is a schema-shape decision (**D-ORG-01**)
+  with no resolution. Adding a branch id to operational tables is cheap to
+  do and expensive to undo — it would reach orders, payments, inventory and
+  reservations, and every query over them — so guessing it would bake in a
+  choice that a later decision could only reverse by migration.
+- **Needs from the product owner:** whether this campaign's single-branch
+  installations should carry a branch id on operational rows at all, given
+  that branch-to-HQ synchronization is deferred (§C.2).
 - **Depends on:** D-ORG-01. **Milestone:** DC9.
 
 #### ORG-006 — Organization-level shared customer identity foundation
-- **Status:** `APPROVED, NOT STARTED`
+- **Status:** `BLOCKED ON D-ORG-02 — DELIBERATELY NOT BUILT` (DC9)
 - **Approved direction (product owner; recorded in the v1.0 correction
   pass):** customer identity is shared at the **organization** level;
   customers should not need unrelated accounts for each branch of the same
   organization; the organization owns the shared customer identity
   foundation; branch-level operational access and data visibility remain
   appropriately controlled.
-- **Exists:** nothing organization-level for customers. `users` is local to
-  one installation; customers are deliberately never organization members
-  (O2: `test_customers_cannot_be_members`).
-- **Constraints:** local-first — each branch installation works offline
-  with its own MySQL; branch-to-HQ synchronization and any central identity
-  service are **deferred** (§C.2), so this campaign builds only the local
-  foundation and must not depend on synchronization to function.
-- **Open technical decisions (D-ORG-02):** the schema boundary (which
-  identity attributes are organization-owned vs branch-local); the stable
-  organization-scoped customer identifier and how it relates to the O1
-  `public_id`/`hq_id` pattern; which synchronization assumptions the
-  foundation may make for later HQ work; how branch visibility of customer
-  data is enforced.
-- **Acceptance:** to be written at DC9 planning from the resolved D-ORG-02;
-  no behaviour change for today's single-branch customers.
-- **Depends on:** D-ORG-02, AUTH-008. **Milestone:** DC9.
+- **Why nothing was built in DC9.** The *direction* is approved, but the
+  entry's own acceptance criteria are **"to be written at DC9 planning from
+  the resolved D-ORG-02"**, and D-ORG-02 is unresolved on all four of its
+  questions: which identity attributes are organization-owned versus
+  branch-local; what the stable organization-scoped customer identifier is
+  and how it relates to the O1 `public_id`/`hq_id` pattern; which
+  synchronization assumptions the foundation may make; and how branch
+  visibility of customer data is enforced.
+  Those are precisely the choices that cannot be guessed: a customer
+  identity schema is the hardest thing in this application to migrate
+  afterwards, and every account, order, reservation and preference row
+  hangs off it. Inventing a boundary here would create work to undo rather
+  than a foundation to build on, and the campaign's own rule is not to
+  implement undecided features silently.
+- **What is already true and needs nothing:** `users` is local to the
+  installation; customers hold no workforce membership (D-AUTH-10); and
+  today's single-branch customers are unaffected either way, which is what
+  the entry requires of any eventual implementation.
+- **Needs from the product owner, to proceed:** the attribute boundary, the
+  identifier scheme, the permitted synchronization assumptions, and the
+  branch-visibility rule — i.e. D-ORG-02 resolved.
+- **Depends on:** D-ORG-02, AUTH-008 (done). **Milestone:** DC9.
 
 #### ORG-007 — Optional organization-level shared menu templates
-- **Status:** `APPROVED, NOT STARTED`
+- **Status:** `BLOCKED ON D-ORG-03 — DELIBERATELY NOT BUILT` (DC9)
 - **Approved direction (product owner; recorded in the v1.0 correction
   pass):** optional organization-level shared menu categories/templates;
   branches keep control of their local menu configuration and operational
   availability; sharing must never let one branch unintentionally overwrite
   another branch's local menu decisions.
-- **Exists:** nothing; categories and items are local to the installation;
-  staff availability control is local (`/staff/menu`).
-- **Constraints:** local-first; no synchronization in this campaign (§C.2).
-- **Open technical decisions (D-ORG-03):** ownership rules (which fields a
-  template controls), branch override behaviour (what a branch may change
-  locally and how an override survives template updates), how templates
-  reach a branch installation without HQ synchronization, and how local
-  availability stays branch-owned.
-- **Acceptance:** to be written at DC9 planning from the resolved D-ORG-03;
-  every branch-local menu decision and availability flag remains under that
-  branch's control in all tests.
+- **Why nothing was built in DC9.** As with ORG-006, the direction is
+  approved but the acceptance criteria are **"to be written at DC9 planning
+  from the resolved D-ORG-03"**, and D-ORG-03 is unresolved on: which
+  fields a template controls; what a branch may change locally and **how an
+  override survives a template update**; how templates reach a branch
+  installation with no HQ synchronization (§C.2); and how local availability
+  stays branch-owned.
+  The override-survival rule is the crux. The approved direction's own
+  safety requirement — that sharing must never overwrite a branch's local
+  decisions — cannot be implemented without knowing which field wins when a
+  template and a local override disagree. Any guess would either silently
+  overwrite a branch's menu or silently ignore the template, and both
+  failures are invisible until a branch sells the wrong dish at the wrong
+  price.
+- **What exists and stays branch-owned meanwhile:** categories and items are
+  local to the installation, and staff availability control is local
+  (`/staff/menu`) — the property every eventual test must preserve.
+- **Needs from the product owner, to proceed:** the template field set, the
+  override and update-collision rule, the distribution mechanism without
+  synchronization, and confirmation that availability stays branch-local —
+  i.e. D-ORG-03 resolved.
 - **Depends on:** D-ORG-03. **Milestone:** DC9.
 
 ---
@@ -1535,13 +2191,51 @@ same milestone (§H, DOC-11).
 #### UX-001 — Restaurant profile — `VERIFIED COMPLETE` (see ADMIN-015).
 
 #### UX-002 — Branding and logo
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** an admin uploads a logo and sets branding shown on customer
-  pages and receipts.
-- **Exists:** no logo field (`restaurant_profile` has name, tagline, address,
-  phone, email, default_locale).
-- **Acceptance:** validated upload (type/size), safe storage path, shown in
-  header and receipts. **Milestone:** DC10.
+- **Status:** `DELIVERED` (DC10)
+- **Behaviour:** an admin uploads a logo, shown on customer pages and
+  printed on receipts.
+- **Implementation:** `app/services/branding.py` (all the rules),
+  `app/routes/branding.py` (serving), two POST routes on
+  `/admin/settings/logo`, the upload form on the restaurant profile page,
+  `restaurant_profile.logo_filename` (migration `b7d1f4a9c382`), and the
+  header and receipt templates.
+- **Acceptance, point by point:**
+  - *Validated upload (type/size)* — three independent checks, because any
+    one alone is weak: an **extension** from an allow-list (never the
+    upload's own name), **magic bytes** that must match the type the
+    extension claims (so `payload.html` renamed to `logo.png` fails), and a
+    **512 KB cap** well under the global request limit, so an oversized file
+    gets a useful message instead of a dropped request.
+  - *Safe storage path* — the filename is **generated**
+    (`logo-<32 hex>.<ext>`), so the uploaded name never reaches the
+    filesystem, and the serving route takes **no path from the caller**:
+    traversal and overwriting are not filtered out, they are impossible.
+    Bytes live outside the application package (`LOGO_UPLOAD_DIR`,
+    defaulting to the Flask instance folder) rather than in `app/static`,
+    so uploads never sit in the deployed code tree and a redeploy cannot
+    wipe them.
+  - *Shown in header and receipts* — both, with the restaurant's name still
+    printed as text beside or beneath it, so the page and the bill remain
+    correct if the image fails to load, and `alt=""` so a screen reader does
+    not hear the restaurant named twice.
+- **SVG is refused, deliberately.** An SVG is a document that can carry
+  `<script>`, and this file is served from the application's own origin
+  under a CSP that allows `script-src 'self'` — so accepting one would be a
+  stored-XSS vector. The upload form says so in plain words. A restaurant
+  with only an SVG logo can export a PNG; that is the smaller cost.
+- **No image decode.** Pillow is not a dependency and adding one for this
+  feature would be a poor trade, so the file is treated as untrusted bytes
+  that are **never parsed**: stored, then served with a content type taken
+  from this application's own three-entry allow-list, with `nosniff`.
+- **Failure behaviour:** a refused upload leaves the previous logo working
+  and writes no file; a commit failure removes the orphan it just wrote;
+  and a row pointing at a **missing** file (restore a database backup
+  without the upload directory) reads as "no logo" so the pages keep
+  working rather than failing.
+- **Verification:** `tests/test_branding.py` (48), including the renamed
+  file, every type/byte mismatch, the SVG refusal, the generated name, the
+  size boundary, removal, the missing-file fallback, the response headers,
+  and that a Manager cannot change it. **Milestone:** DC10.
 
 #### UX-003 — Currency configuration
 - **Status:** `NOT DECIDED`
@@ -1559,26 +2253,95 @@ same milestone (§H, DOC-11).
 - **Depends on:** D-CFG-02. **Milestone:** DC10.
 
 #### UX-006 — Reservation slot configuration
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** an admin sets reservation slot times and booking horizon.
-- **Exists:** constants `SLOT_STARTS` (11:00–21:00, two-hour slots) and
-  `MAX_DAYS_AHEAD = 60` in `app/services/reservations.py`.
-- **Acceptance:** stored settings, validated, audited; existing bookings
-  unaffected; double-booking guarantees preserved. **Milestone:** DC10.
+- **Status:** `DELIVERED` (DC10)
+- **Behaviour:** an admin sets the sittings customers can book and how far
+  ahead the calendar opens.
+- **Implementation:** `reservation_settings` (migration `a4c8e2f6b905`),
+  `reservation_settings()` / `slot_starts()` / `max_days_ahead()` /
+  `update_reservation_settings()` in `app/services/reservations.py`,
+  `/admin/settings/reservations`.
+- **Three numbers, not a list of times, and that is the point.** The
+  double-booking guarantee is the unique constraint
+  `(table_id, reservation_date, reservation_time, holds_slot)`, which holds
+  only because bookings land on exact, non-overlapping slot starts.
+  Deriving the slots from a **first sitting, a last sitting and a slot
+  length** makes non-overlap true *by construction*, so an administrator
+  cannot configure a schedule that quietly lets two parties hold the same
+  table. An arbitrary list would have turned a guarantee into an invariant
+  to police. A property test walks the whole configuration space and
+  asserts the slots never overlap.
+- **Acceptance, point by point:**
+  - *Stored settings, validated, audited* — one row; every bound enforced
+    in the service **and** as a database CHECK, so a hand-written `UPDATE`
+    is held to the same rules; `reservation_settings_changed` records the
+    before, the after and the resulting sittings.
+  - *Existing bookings unaffected* — the settings are read when a **new**
+    booking is validated and nowhere else. A reservation already taken
+    keeps its time, still appears on the staff board, and can still be
+    seated or cancelled, even if that sitting is no longer offered. Each of
+    those is asserted separately.
+  - *Double-booking guarantees preserved* — see above; the constraint is
+    untouched.
+- **The consequence is made visible.** Narrowing the hours strands
+  bookings already taken, so the settings page lists any future confirmed
+  booking whose sitting is no longer offered, and says plainly that nothing
+  has been cancelled. An administrator should not have to discover that
+  when a guest arrives.
+- **A gap this closed:** `/reservations/new` was still offering the built-in
+  constant, so a customer could have been shown a sitting the validator
+  would then refuse. It now offers the configured sittings.
+- **Behaviour-neutral until used:** the table is created empty and a read
+  never writes a row, so an installation that configures nothing keeps the
+  previous behaviour exactly (11:00–21:00, two-hour slots, 60 days).
+- **Verification:** `tests/test_reservation_settings.py` (43).
+  **Milestone:** DC10.
 
 #### UX-007 — Table configuration — `VERIFIED COMPLETE` (see ADMIN-009).
 
 #### UX-008 — Receipt formatting
-- **Status:** `BLOCKED` — by POS-010 (no receipts exist) and D-POS-02
-- **Milestone:** DC10.
+- **Status:** `DELIVERED with POS-010` (DC3; paper width DC13) — was
+  `BLOCKED` by POS-010 and D-POS-02, whose numbering and paper-width parts
+  are now owner-approved (2026-11-20)
+- **Behaviour:** the printed bill is laid out for paper — a 58 mm or an
+  80 mm thermal roll.
+- **Implementation:** `app/templates/staff/receipt.html` — a standalone
+  page (not the operations shell) with a scoped `@media print` block, a
+  `@page` box sized from `app/services/receipt.py` to the configured roll's
+  printable width, and the browser's own print dialog as the mechanism. The
+  logo (UX-002) prints above the restaurant's name, bounded in both
+  dimensions so a large upload cannot push the bill off the paper.
+- **The formatting decisions are POS-010's**, taken under the assumptions
+  stated there because **D-POS-02 was never specified**: which figures
+  appear, in what order, and that the order id serves as the bill number.
+  Those assumptions still need the product owner's confirmation; this entry
+  is delivered in the sense that there is nothing further to *build* until
+  they are either confirmed or changed.
+- **Not covered:** a till or thermal printer driver, and physical printer
+  verification. The only hardware assumption now made is the **paper width**
+  the owner approved, and the standard printable area for each roll;
+  **no printer has been tested** (class E).
+- **Verification:** `tests/test_pos_workflow.py` (the receipt cases),
+  `tests/test_branding.py` (the logo on the bill),
+  `tests/test_receipt_paper_width.py` (both layouts carry the same
+  information, and the geometry that keeps a total inside the ink area).
+  **Milestone:** DC3 for the work, recorded here for DC10; paper width DC13.
 
 #### UX-009 — Language preferences
-- **Status:** `PARTIALLY IMPLEMENTED`
+- **Status:** `PARTIALLY IMPLEMENTED — the remainder is BLOCKED on D-CUST-02`
 - **Behaviour:** customers choose a language that persists.
-- **Exists (verified):** session-level switcher, `?lang=`, browser language,
-  restaurant default (`tests/test_m5_catalog.py`).
-- **Remains:** a per-account preference, if wanted (part of D-CUST-02).
-  **Milestone:** DC10.
+- **Exists (verified):** a session-level switcher, `?lang=`, the browser's
+  language, then the restaurant default (`tests/test_m5_catalog.py`). A
+  customer who chooses Nepali keeps it for that session.
+- **Why the remainder was not built in DC10:** what remains is a
+  **per-account** preference, and the entry's own wording is "if wanted
+  (part of D-CUST-02)". D-CUST-02 asks whether the interface itself must be
+  translated to Nepali **and** whether language is a per-account
+  preference; both halves are unresolved. Building the per-account column
+  would also pre-empt the first half, since a stored preference that only
+  changes menu text but leaves the chrome in English is a different product
+  decision from one that changes everything.
+- **Needs from the product owner:** D-CUST-02 resolved.
+- **Depends on:** D-CUST-02. **Milestone:** DC10.
 
 #### UX-010 — Operational settings
 - **Status:** `NOT DECIDED`
@@ -1588,29 +2351,91 @@ same milestone (§H, DOC-11).
 - **Depends on:** D-CFG-03. **Milestone:** DC10.
 
 #### UX-011 — Installation and onboarding experience
-- **Status:** `PARTIALLY IMPLEMENTED`
+- **Status:** `PARTIALLY IMPLEMENTED — the remainder is BLOCKED on D-CFG-04`
 - **Behaviour:** a restaurant gets from a fresh machine to a working,
   configured installation.
 - **Exists:** `setup.ps1`, `setup.bat`, `scripts/db_setup.py`,
-  `flask create-admin`, `scripts/seed_demo.py`, `HANDOFF.md`.
-- **Remains:** a guided first-run experience as decided in D-CFG-04.
-  **Milestone:** DC10.
+  `flask create-admin`, `scripts/seed_demo.py`, `HANDOFF.md` — a scripted
+  path that works today.
+- **Why the remainder was not built in DC10:** what remains is "a guided
+  first-run experience **as decided in D-CFG-04**", and D-CFG-04 is exactly
+  the question of whether that guided experience should exist in the web UI
+  at all or whether scripts remain the answer. Building a first-run wizard
+  would be deciding it rather than implementing it, and a wizard is not a
+  small thing to withdraw once an installation has been through it.
+- **Needs from the product owner:** D-CFG-04 — guided first-run onboarding
+  in the web UI, or scripts only?
+- **Depends on:** D-CFG-04. **Milestone:** DC10.
 
 #### UX-012 — Responsive staff, admin and kitchen interfaces
-- **Status:** `PARTIALLY IMPLEMENTED`
-- **Exists:** shared Bootstrap layout; responsive work verified for customer
-  order pages only (CUST-019).
-- **Remains:** audit and fixes for staff/admin/kitchen at tablet and phone
-  widths. **Milestone:** DC10.
+- **Status:** `DELIVERED; RENDERED IN A BROWSER (DC15), DEVICE CHECK OUTSTANDING` (DC10, DC15)
+- **Behaviour:** the staff, admin and kitchen interfaces are usable at
+  tablet and phone widths.
+- **What was audited, and what was found.** A sweep over **every** template
+  rather than a list of pages, so a page added later is audited without
+  anybody remembering to extend the list:
+  - every page inherits the responsive shell — no orphans;
+  - every `<table>` sits inside `.table-responsive`, so it scrolls instead
+    of overflowing. **One real defect found and fixed:**
+    `inventory/recipe.html` was unwrapped, so the recipe editor could push
+    its card wider than a phone screen;
+  - nothing is pinned to a width wider than 320px;
+  - the stylesheet has a `max-width` breakpoint and keeps a side gutter;
+  - no control is revealed only on `:hover`, which a touch screen cannot do.
+  Each of the pages UX-012 names is also fetched and checked for the
+  shell's markers, and the **rendered** output of every data-table page is
+  re-checked, since that is what a reader actually receives.
+- **The receipt is deliberately exempt** from the table rule: it is a
+  standalone 80 mm print column, and horizontal scrolling is meaningless on
+  paper.
+- **DC15 — rendered in a real browser, and it found a defect.** Twenty
+  staff and admin pages were opened in Chrome on 2026-11-21, in both the
+  light and the dark theme, with **zero console messages of any kind**. The
+  operations report's KPI tiles were rendering as **40 px slivers with
+  their labels clipped** — `ORDERS PREPARED` as `OR PRI` — and the same
+  latent fault sat in `/admin/payments`, the account detail page and the
+  assistant page. `.qj-kpi` carries `container-type: inline-size` so a
+  money value is sized against its own tile; that containment also removes
+  the tile from intrinsic-width calculation, so in a bare flex row it
+  collapses to its padding. **Every template rendered valid HTML and every
+  test passed throughout** — the audit above asks whether a table can
+  overflow and whether anything is pinned too wide, and a collapsed tile is
+  neither. This is the clearest possible statement of what a structural
+  audit cannot do. Fixed as `.qj-kpi-row`; known issue **#53**.
+- **Outstanding, and not claimed:** no page has been laid out at 390 px,
+  768 px or 1920 px. The browser pass ran at the only viewport available to
+  it, 1265 x 575 CSS px; three routes to a different one were tried and all
+  three failed (`docs/TECHNICAL_RISKS.md` section 6). The device check
+  itself — a real tablet, a real phone — also stands, the same honest limit
+  recorded for KITCHEN-007.
+- **Verification:** `tests/test_responsive_and_empty_states.py` (48, two of
+  them DC15's guards: every tile in a container that gives it a width, and
+  that minimum kept inside a 320 px screen). **Milestone:** DC10, DC15.
 
 #### UX-013 — Helpful errors and empty states
-- **Status:** `IMPLEMENTED, NOT VERIFIED`
-- **Exists:** `app/templates/errors/{403,404,500,generic}.html`; empty-state
-  partial used on lists (e.g. `staff/order_list.html`, `menu/index.html`).
-- **Verification:** error pages covered (e.g.
-  `tests/test_staff_orders.py::test_18_missing_order_is_404_not_an_error_page`);
-  empty states not systematically tested.
-- **Remains:** review of every list/form for a helpful empty state and error.
+- **Status:** `DELIVERED` (DC10 — now verified)
+- **Behaviour:** every list, form and failure says something useful rather
+  than showing a blank area or a bare status code.
+- **What the review found.** The implementation was already in place; what
+  was missing was systematic verification, which is what DC10 added:
+  - all four error pages (403, 404, 500, generic) extend the shared
+    `errors/_layout.html`, carry a real sentence rather than a number, and
+    **offer a way out** — a dead end is not a helpful error;
+  - none of them leaks internals (no traceback, exception class or library
+    name);
+  - a refused action returns a *page*, not a bare 403, and a missing record
+    a 404 page;
+  - every list template that loops over rows has an empty state — asserted
+    as a **sweep**, so a list added later is audited automatically;
+  - three rendered empty lists (an order search with no matches, an audit
+    filter with no events, an account search with no results) are fetched
+    and checked to explain themselves, and an empty list renders no empty
+    table.
+- Three templates initially looked like gaps and were **not** changed after
+  inspection: they loop over form errors, over a select's options, and over
+  an ingredient list already inside an `{% if %}`. The sweep now
+  distinguishes those from row loops rather than reporting them.
+- **Verification:** `tests/test_responsive_and_empty_states.py`.
   **Milestone:** DC10.
 
 ---
@@ -1630,32 +2455,142 @@ same milestone (§H, DOC-11).
   flow to new behaviour is INT-004 (DC11).
 
 #### INT-002 — Access-aware navigation
-- **Status:** `BLOCKED` — by AUTH-008
-- **Behaviour:** menus and links show only what the signed-in role may do,
+- **Status:** `IMPLEMENTED, NOT VERIFIED` — complete in the working tree; awaiting product-owner review, commit and CI. **SQLite only; MySQL and CI not verified.**
+- **Behaviour:** menus and links show only what the signed-in account may do,
   from the same permission source that gates the routes.
-- **Exists:** role-based navigation in `app/templates/base.html`.
-  **Milestone:** DC11.
+- **Implementation:** a `can("<permission>")` template helper
+  (`app/__init__.py`, over `app/services/access.py::holds`, memoised per
+  request) drives the operations sidebar (`app/templates/base.html`), the
+  business dashboard's shortcuts (`dashboard/admin.html`) and the per-page
+  admin actions (`admin/menu_list.html`, `inventory/*.html`). Hiding a link
+  is not the control: every route still enforces server-side.
+- **Verification:** `tests/test_service_authorization.py` — for Staff,
+  Manager, Owner and Admin the sidebar shows exactly the links that account
+  may open, and every link shown is then opened successfully.
+- **Milestone:** DC1 (delivered there rather than DC11, with AUTH-008).
 
 #### INT-003 — Live dashboard updates
-- **Status:** `APPROVED, NOT STARTED`
-- **Depends on:** D-UX-02. **Milestone:** DC11.
+- **Status:** `DELIVERED` (DC11)
+- **Behaviour:** the operational dashboards update without a manual reload.
+- **Implementation:** a 30 s meta refresh on `dashboard/staff.html`, which
+  `dashboard/admin.html` extends, so one change covers both.
+- **D-UX-02 is one of the few decisions the register marks as not needing
+  the product owner** ("a default can be proposed at milestone planning").
+  The default is the mechanism this codebase already uses for every live
+  operational view: the kitchen board (KITCHEN-003), the customer's active
+  order (CUST-013), the staff queue and the table board (POS-011). Using
+  anything else here would mean two live-update designs in one application
+  for no stated reason.
+- **The customer dashboard deliberately does not refresh.** CUST-013
+  already refreshes the *active order* page, which is where a customer
+  watches progress; reloading the page somebody is reading, under their
+  cursor, to re-render a recommendation is a cost with no benefit.
+- **Verification:** `tests/test_cross_role_consistency.py` — the refresh on
+  both operational dashboards, its absence on the customer one, that
+  nothing scripts the reload, and that the dashboard's figures agree with
+  the reports they summarise (a dashboard that refreshes but disagrees
+  would be worse than a stale one). **Milestone:** DC11.
 
 #### INT-004 — Cross-role financial and stock consistency checks
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** integration tests proving the same order shows the same money
-  and stock effects in every interface (builds on FIN-008, INV-008), and the
-  INT-001 end-to-end flow extended to the behaviour added in DC2–DC8.
+- **Status:** `DELIVERED` (DC11)
+- **Behaviour:** integration tests proving the same order shows the same
+  money and stock effects in every interface, and the INT-001 end-to-end
+  flow extended to the behaviour added in DC2–DC8.
+- **Implementation:** `tests/test_cross_role_consistency.py` (20 cases).
+- **The question it answers:** *does one order look the same from every
+  chair in the restaurant?* Every other test in the suite checks one
+  interface. This one takes a single order through its whole life and, at
+  each step, reads the same fact from every place a human could read it —
+  the customer's own page, the staff order detail, the kitchen board, the
+  receipt, the payments list, the sales report, the account history, the AI
+  context and the inventory movements — and asserts they agree. A
+  disagreement between two of those is the class of bug that destroys trust
+  in a till system, and it is invisible to a test that looks at one screen.
+- **What is asserted across interfaces:** one order's total in six places
+  plus the report figure; a part-paid order's balance in the projection, the
+  receipt, the account history, the unpaid queue filter and the sales report
+  (FIN-005); a refund moving all of them together; a correction reported as
+  a correction and **not** as takings (FIN-004/009); an adjustment reaching
+  both report and receipt; and `amount_settled` **re-derived independently
+  from the ledger rows** to prove the ledger is its only writer (FIN-001).
+- **Stock:** completion moves the ingredient row, the movement rows, the
+  ingredient's page and the usage report by the same amount; the deduction
+  happens exactly once however the order was edited after being placed
+  (POS-005 + INV-004); wastage appears identically in history and report.
+- **The inverse check:** a cancelled order is absent from every figure —
+  no stock moved, no revenue recognised, no movement rows — rather than
+  merely marked.
+- **The AI context is checked against the reports it summarises**, because
+  an assistant whose figures disagreed with the owner's own reports would
+  be confidently wrong; and the no-personal-data rule is re-checked after a
+  full order flow rather than on an empty database.
+- **Privacy is checked as part of consistency**, since agreement between
+  interfaces must never mean one of them over-shares: a customer sees only
+  their own orders in every view.
+- **Verification:** the module itself, run as part of the full suite.
   **Milestone:** DC11.
 
 #### INT-005 — Documentation reconciliation
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** every conflict in §H corrected or explicitly marked historical.
-  **Milestone:** DC11 (individual fixes may land earlier).
+- **Status:** `DELIVERED` (DC11)
+- **Behaviour:** every conflict in §H corrected or explicitly marked
+  historical.
+- **All thirteen addressed** — see the Resolution column in §H for each.
+- **Two principles, rather than correcting everything in place:**
+  1. *A current-state document must be correct.* `STATUS.md`, `README.md`,
+     `HANDOFF.md`, `DATABASE_SETUP_GUIDE.md` and `PRODUCTION_READINESS.md`
+     were corrected directly, and figures that go stale within a week (test
+     counts) now point at STATUS rather than duplicating it.
+  2. *A historical document must say that it is one.* `ARCHITECTURE.md`,
+     `DATABASE.md`, `PROJECT_PROGRESS.md`, `CHANGELOG.md` and the three
+     handoff documents were **not rewritten**: a design document retrofitted
+     to describe later work reads as though it had been designed that way,
+     which destroys the record of what was actually decided when. Each
+     carries a dated header stating what it covers, naming the statements
+     that are no longer true, and pointing at the authoritative source.
+- **The most misleading conflict was DOC-04**, which said an order is paid
+  in full or not at all. That has been untrue since M7.5.2 and is the
+  opposite of what FIN-005 and FIN-008 exist to handle; a reader planning
+  work would have concluded partial payment still needed building.
+- **DOC-09 was the one that would have wasted a developer's time**: two code
+  comments named `app/services/payments.py` as the real payment writer. That
+  file was deleted in M7.5.4.7, so anyone following the comment would have
+  gone looking for a file that does not exist.
+- **`CHANGELOG.md` was deliberately not reconstructed** from git history. A
+  changelog written after the fact looks contemporaneous and invites a trust
+  it has not earned; its gap is stated precisely instead, with the
+  authoritative records named.
+- **DOC-13 needed nothing:** FIN-008 fixed it in DC6.
+  **Milestone:** DC11.
 
 #### INT-006 — Final deferred-work list
-- **Status:** `APPROVED, NOT STARTED`
-- **Behaviour:** §I reviewed and handed to the QA/security/deployment phases,
-  including the NFR-001 validation plan.
+- **Status:** `DELIVERED` (DC11)
+- **Behaviour:** §I reviewed and handed to the QA, security and deployment
+  phases, including the NFR-001 validation plan.
+- **§I reviewed 2026-11-20.** Items the campaign closed have been struck
+  through where they appear; the rest stand, with the owning phase named.
+  Three changes of substance:
+  - **§I.3's "unbounded queries / 200-row caps" is closed** by POS-014 and
+    ADMIN-017, and the closure is now *measured* rather than asserted (see
+    NFR-001 below).
+  - **§I.3 gains a measured finding** — the twelve-month sales report — with
+    figures, the true cause and the fix, so whoever picks it up does not
+    have to re-derive any of it.
+  - **§I.2 gains the Gemini security review**, which DC8 made concrete: a
+    live-integration review cannot be done until a key exists, and the
+    integration has never contacted the real service.
+- **The NFR-001 validation plan is `scripts/capacity_probe.py`**, which is
+  not a plan on paper but a runnable harness — and it has been run. See
+  NFR-001 for the figures and what they do and do not show.
+- **What is handed over, by phase:** QA (§I.1), security hardening (§I.2),
+  performance and capacity (§I.3), deployment and operations (§I.4), backup
+  and DR operationalisation (§I.5), release management (§I.6) and the
+  real-world pilot (§I.7). None of it is restaurant functionality, and none
+  is counted as development progress.
+- **Alongside it, the decisions blocking approved scope** are listed in
+  `docs/PROJECT_COMPLETION_EXECUTION.md` under "Next exact action":
+  D-ORG-01/02/03, D-AI-03, D-POS-02/03, D-KIT-02, D-INV-01, D-CUST-02 and
+  D-CFG-01/02/03/04. Those are product decisions, not deferred engineering,
+  and each is holding up machinery that is otherwise finished.
   **Milestone:** DC11.
 
 ---
@@ -1663,7 +2598,7 @@ same milestone (§H, DOC-11).
 ### D.12 NFR — Non-functional requirements
 
 #### NFR-001 — Minimum customer capacity
-- **Status:** `APPROVED, NOT STARTED`
+- **Status:** `MEASURED AT SCALE ON BOTH ENGINES (DC16), ACCEPTANCE BLOCKED ON D-NFR-01`
 - **Requirement (approved by the product owner):** the restaurant
   application supports **at least 1,000 customers**.
 - **What it means, and what it does not:**
@@ -1679,11 +2614,15 @@ same milestone (§H, DOC-11).
     "Measured load test" BLOCKED by D1–D5; C3 concurrent users, C4 checkout
     throughput and C5 resource measurements NOT STARTED / UNKNOWN; STATUS:
     "No capacity claim is made").
-- **Current evidence:** none. Capacity has never been measured or tested
-  (E1–E6 all absent for this requirement). Known obstacles already recorded:
+- **Current evidence** *(this bullet recorded the position before any
+  measurement existed; it is kept because the obstacles it names are still
+  the right ones, and superseded by the MEASURED entries below)*: capacity
+  had never been measured. Known obstacles recorded at the time:
   unpaginated or 200-row-capped staff and admin views (POS-014, ADMIN-017;
-  PRODUCTION_READINESS C6); synchronous CPU generation for the local LLM
-  (STATUS known issues #20a–24, #27).
+  PRODUCTION_READINESS C6) — **since closed with evidence**; synchronous
+  CPU generation for the local LLM (STATUS known issues #20a–24, #27) —
+  **still open**, and untouched by the probe, which measures database
+  queries only.
 - **Evidence needed to validate:** (1) the concurrency, throughput,
   response-time and resource targets defined (D-NFR-01); (2) a dataset of
   ≥ 1,000 customer accounts with realistic order history on MySQL 8.0;
@@ -1700,6 +2639,106 @@ same milestone (§H, DOC-11).
   requires that hand-over.
 - **Depends on:** D-NFR-01; POS-014, ADMIN-017 for the known pagination
   obstacles.
+- **MEASURED 2026-11-20 — at the approved scale, with no capacity claim.**
+  `scripts/capacity_probe.py` seeds a **disposable** database (it refuses any
+  other) with the approved minimum and times the queries behind every page
+  whose cost grows with the restaurant's history. Run at **1,000 customers
+  and 10,000 orders over 365 days**, 8,207 of them paid; medians of 5 runs,
+  **local SQLite, single-threaded, no HTTP, no template rendering, no
+  concurrency**:
+
+  | Query | Median | Shape |
+  | --- | --- | --- |
+  | staff queue, active (page 1) | 27 ms | bounded |
+  | staff queue, all orders (page 1) | 21 ms | bounded |
+  | staff queue, all orders (**page 50**) | 29 ms | bounded |
+  | staff queue, unpaid filter | 36 ms | bounded |
+  | staff queue, order-number search | 6 ms | bounded |
+  | customer's own history (page 1) | 2 ms | bounded |
+  | account search by name | 6 ms | bounded |
+  | one account's full history | 13 ms | bounded |
+  | sales totals, this month | 20 ms | grows with range |
+  | sales report, this month | 49 ms | grows with range |
+  | **sales report, twelve months** | **778 ms** (DC12: 232 ms warm after the fix; see §I.3) | grows with range |
+  | menu performance, twelve months | 36 ms | grows with range |
+  | operations report, this month | 6 ms | grows with range |
+  | inventory report, this month | 2 ms | grows with range |
+
+- **What this does establish.** The paged queries are genuinely bounded:
+  page 50 costs the same as page 1 (29 ms against 21 ms), which is the
+  property POS-014 and ADMIN-017 were built for and which **could not have
+  been measured before them** — the staff queue and the admin lists
+  previously loaded every row, so the answer at 10,000 orders was known in
+  advance and uninteresting. §I.3's "unbounded queries / 200-row caps" item
+  is therefore closed with evidence rather than by assertion.
+- **One real finding, with its cause** (since **addressed in DC12** — see
+  §I.3; the measurement below is the original one, kept as the record of
+  what was found). The **twelve-month sales report took 778 ms** — an order
+  of magnitude worse than anything else behind an admin page, and growing
+  with the range.
+  The cause is **not** the Python-side aggregation a comment in
+  `app/services/sales.py` blamed, and the threshold that comment named
+  ("100k+ orders") was optimistic by an order of magnitude: `_rows()` carries
+  **three correlated scalar subqueries that execute once per order**, so a
+  10,000-order range runs about 30,000 of them. The fix is one grouped join
+  over `payment_ledger_entries` with the aggregation in SQL. It was **not
+  attempted here**: this is the most financially sensitive query in the
+  application, and a change to it deserves its own milestone with the sales
+  tests as the safety net. The code comment has been corrected with these
+  figures and the finding recorded in §I.3. The common case — the monthly
+  statement — is 49 ms.
+- **RE-MEASURED 2026-11-21 (DC16) — on MySQL 8.0.46, and on SQLite again
+  for comparison.** Until DC16 the probe **refused any target but SQLite**,
+  so this requirement's evidence came entirely from an engine the product
+  does not run on. The probe now also accepts a MySQL database whose name
+  ends in `_test` (the rule `tests/conftest.py` and
+  `scripts/verify_mysql.py` already enforce, plus a refusal of whatever
+  `DATABASE_URL` points at), and both runs exist at the same scale, same
+  seed, same machine, medians of 5:
+
+  | Query | SQLite | MySQL 8.0.46 |
+  | --- | ---: | ---: |
+  | staff queue, active (page 1) | 5.18 ms | 5.26 ms |
+  | staff queue, all orders (page 1) | 4.22 ms | 4.25 ms |
+  | staff queue, all orders (**page 50**) | **4.42 ms** | **4.12 ms** |
+  | staff queue, unpaid filter | 5.12 ms | 5.32 ms |
+  | staff queue, order-number search | 1.77 ms | 1.78 ms |
+  | customer's own history (page 1) | 1.34 ms | 0.61 ms |
+  | account search by name | 1.34 ms | 1.34 ms |
+  | one account's full history | 2.43 ms | 2.34 ms |
+  | sales report, this month | 11.49 ms | 12.04 ms |
+  | sales totals, this month | 5.34 ms | 5.55 ms |
+  | **sales report, twelve months** | **193.80 ms** | **195.66 ms** |
+  | menu performance, twelve months | 10.71 ms | 11.13 ms |
+  | operations report, this month | 1.64 ms | 1.43 ms |
+  | inventory report, this month | 0.63 ms | 0.62 ms |
+
+  **The engines agree to within about 1 %.** Two consequences worth
+  stating. First, it **confirms DC12's correction of its own analysis**:
+  the twelve-month report's remaining cost is the ~35,000 `Totals.add`
+  calls in Python, not the database — if it were the database, two
+  different databases would not land within 2 ms of each other. Second,
+  the assumption that has carried this requirement's SQLite figures in
+  every document since — that they were representative of MySQL — is no
+  longer an assumption. The 2026-11-20 figures above are higher throughout
+  because that run was taken on a loaded machine; the 2026-11-21 pair were
+  taken back to back under the same conditions and are the ones to compare
+  with each other, not with the older column.
+
+  The probe's safety gate is now guarded by
+  `tests/test_capacity_probe_safety.py` (20 tests), and two defects in it
+  were fixed on the way: it did not drop a shared MySQL schema before
+  recreating it (known issue #47's trap), and **it printed the database
+  password** in its first line of output — harmless on SQLite, which has no
+  credentials in its URL, and not harmless on MySQL.
+- **What this does NOT establish, and is not claimed.** Both runs are
+  single-threaded, with no concurrency, no HTTP and no template rendering,
+  on a development machine. They say nothing about a real server, about
+  what a member of staff experiences under load, or about concurrent use.
+  **D-NFR-01 remains undecided**, so there are no response-time,
+  concurrency, throughput or resource targets to compare them against, and
+  therefore **no statement that NFR-001 is met**. The requirement stays
+  open pending that decision and a measurement on representative hardware.
 
 ---
 
@@ -1802,7 +2841,7 @@ repository itself documents them.
 | D-CUST-02 | Must the interface itself be translated to Nepali, and is the language a per-account preference? | `locale.py` says chrome stays English | CUST-006, UX-009 | Yes |
 | D-CUST-03 | Which account fields a customer may edit | Username/email uniqueness and audit | CUST-003 | Yes |
 | D-POS-01 | Should staff-entered orders be attributable to a registered customer, and how is the customer found? | Orders are owned by the staff account today | POS-007 | Yes |
-| D-POS-02 | Receipt contents, numbering and printing (printer type, paper width, any legally required fields — to be supplied by the product owner) | No receipt exists | POS-010, UX-008 | Yes |
+| D-POS-02 | Receipt contents, numbering and printing (printer type, paper width, any legally required fields — to be supplied by the product owner). **Partly answered 2026-11-20.** *Decided and built:* the **order id is the bill number** — no separate invoice sequence, no gapless numbering; **both 58 mm and 80 mm** thermal rolls supported, chosen per installation on the restaurant profile. *Still open:* which **tax identification or other legally required fields** apply — the owner has not established them, nothing was invented, and no compliance claim is made. | A bill already handed to a customer cannot be corrected afterwards | Decided for numbering and width; the statutory field list must come from a Nepal tax authority or a qualified accountant | POS-010, UX-008 | **Yes — the statutory fields still block the pilot** |
 | D-POS-03 | Open-order editing rules: allowed statuses, kitchen visibility of changes, re-pricing after discount/payment, stock | Pricing locks after payment today | POS-005 | Yes |
 | D-KIT-01 | Order-level or item-level preparation status | Changes the data model | KITCHEN-006 | Yes |
 | D-KIT-02 | Form of the kitchen new-order alert | Hardware/environment dependent | KITCHEN-004 | Yes |
@@ -1832,8 +2871,46 @@ repository itself documents them.
 
 ## H. Documentation conflict register
 
-Recorded, not fixed. Corrections belong to INT-005 (or the milestone that
-touches the area).
+**RECONCILED 2026-11-20 (INT-005).** All thirteen conflicts below have been
+addressed. The table is kept as the record of what was wrong and what was
+done about it; the **Resolution** column is the new one.
+
+Two principles were applied rather than correcting every document in place:
+
+1. **A current-state document must be correct.** `docs/STATUS.md`,
+   `README.md`, `HANDOFF.md`, `docs/DATABASE_SETUP_GUIDE.md` and
+   `docs/PRODUCTION_READINESS.md` were corrected directly, and figures that
+   go stale within a week (test counts) now point at STATUS instead of
+   duplicating it.
+2. **A historical document must say that it is one.** `ARCHITECTURE.md`,
+   `DATABASE.md`, `PROJECT_PROGRESS.md`, `CHANGELOG.md`,
+   `TECHNICAL_HANDOFF.md`, `MYSQL_SETUP_HANDOFF.md` and
+   `PHASE3_PRODUCT_IMPROVEMENTS.md` were **not rewritten** — a design
+   document retrofitted to describe later work reads as though it had been
+   designed that way, which destroys the record of what was actually
+   decided when. Each instead carries a dated header stating what it covers,
+   naming the statements that are no longer true, and pointing at the
+   authoritative source.
+
+The same reasoning is why `CHANGELOG.md` was **not** reconstructed from git
+history: a changelog written after the fact looks contemporaneous and
+invites a trust it has not earned. Its gap is stated precisely instead.
+
+| Resolution |
+| --- |
+| **DOC-01** README: migration head updated to `b7d1f4a9c382`; the hard-coded "725 tests" replaced with a pointer to STATUS, since that figure was wrong within a week of being written. |
+| **DOC-02** STATUS "What does NOT exist" rewritten from what is actually true, grouped by the decision a reader is making, with the items this campaign delivered removed and the genuinely-absent ones kept — including that **no live Gemini call has been verified**. |
+| **DOC-03** STATUS Size line recounted and **dated**. Recounted again at DC13 against the working tree (the campaign is uncommitted, so these exceed committed HEAD `af7105d`): 24 blueprints, 92 routes, 21 model modules / 26 tables, 31 service modules, 71 templates, 63 audit events, 26 migrations, 5 roles, 27 permissions. |
+| **DOC-04** Restated in STATUS and PROJECT_PROGRESS: per-order **partial payments have existed since M7.5.2/M7.5.3** and outstanding balances since FIN-005. The unique `payments.order_id` the original claim rested on belongs to the retired legacy table. Only split bills (D-FIN-02) and customer-level balances (D-FIN-05) remain undecided, and neither is approved. |
+| **DOC-05** PRODUCTION_READINESS: review date and R3 updated (25 revisions, head `b7d1f4a9c382`); the earlier dated review notes kept as the record of each pass. |
+| **DOC-06** DATABASE.md: scope note plus the **full inventory of tables added since M09**, each with the work that introduced it, and a pointer to `app/models/` as authoritative. |
+| **DOC-07** ARCHITECTURE.md: marked historical, with the two untrue statements named — "no LLM, no external API" (true of the recommendation design, not of the application) and the absence of the ledger, O1–O3 and membership authorization. |
+| **DOC-08** CHANGELOG.md: gap stated precisely (kept to M6.2, everything from M7.x missing) with the authoritative sources named. Deliberately **not** reconstructed. |
+| **DOC-09** Code comments corrected in `app/models/payment_ledger.py` and `app/models/order.py`: they described `app/services/payments.py` as the real writer and the ledger as not route-wired. The ledger has been the sole writer since M7.5.3 and that file was deleted in M7.5.4.7 — a developer following the comment would have gone looking for a file that does not exist. |
+| **DOC-10** `HANDOFF.md` and `DATABASE_SETUP_GUIDE.md` updated to the current head (they are setup guides and must be current). `TECHNICAL_HANDOFF.md`, `MYSQL_SETUP_HANDOFF.md` and `PHASE3_PRODUCT_IMPROVEMENTS.md` carry a dated-record header instead. |
+| **DOC-11** `docs/SECURITY.md` and `docs/AI.md` rewritten for DC8: the **two AI paths are now described separately** — the local Qwen model keeps its offline, no-key guarantee (test 13 unchanged and passing), while the Gemini path documents its key handling (environment only, header not URL, redacted from every error), its aggregates-only data boundary, and that **no live call has been made**. |
+| **DOC-12** `PROJECT_PROGRESS.md` carries a header stating it is a history and is not rewritten; STATUS is named as current. |
+| **DOC-13** Needed nothing: **FIN-008 fixed it in DC6.** A ledger-only order paid then fully refunded now reads "Fully refunded" rather than "Unpaid", and the legacy "Needs reconciliation" warning was deliberately kept ahead of the new branches. |
 
 | ID | Source and section | Conflicting statement | More recent / authoritative evidence | Recommended correction | PO decision? |
 | --- | --- | --- | --- | --- | --- |
@@ -1862,24 +2939,55 @@ brackets.
 - Checkout idempotency relies on cart clearing; no idempotency key [STATUS known issue #4].
 - Logout revokes every session of the account [#26a].
 - Test fixture keeps one app context per test (identity can leak between simulated users) [#29].
-- `migrations/env.py` uses deprecated `get_engine()` [#13].
+- ~~`migrations/env.py` uses deprecated `get_engine()`~~ [#13] — **closed in DC17 (2026-11-21).** It would not have broken on Flask-SQLAlchemy 3.2 as recorded; what was true is that the deprecated path ran on every migration. Fixed, re-verified clean under `-W error::DeprecationWarning` on both engines, two guards in `tests/test_migrations.py`.
 - Full downgrade to base fails on MySQL (pre-M10 revisions) [#32].
 - Recommendation-engine limits: re-vectorised per request, cold start, coarse matching [#14–18].
-- Comprehensive end-to-end and browser testing beyond the test client.
+- Comprehensive end-to-end and browser testing beyond the test client — **partly done.** `scripts/http_smoke.py` (DC14) makes 55 real-HTTP checks over a running server, and DC15 rendered 23 pages in Chrome across four roles -- the admin console in both the light and the dark theme -- with a clean console, finding one real layout defect (#53). **Still outstanding:** layout at phone, tablet and wall-display widths, and any automated browser test — the DC15 pass was driven by hand and leaves nothing behind that CI could re-run.
 
 ### I.2 Security hardening
 - Optional AI stack: 13 known advisories in torch 2.10.0, transformers 4.57.1, accelerate 1.14.0 — report-only, unchanged since M0 [STATUS; CI `44011403083`].
 - Audit-log retention job [#8; PRODUCTION_READINESS S9].
 - Database privilege separation: live drill never run; pre-M7.3 installations keep DDL grants until `narrow-runtime` [S10].
 - CI maintenance: GitHub Actions Node.js 20 deprecation and `ubuntu-latest` image migration notices (CI annotations, run `44011403083`).
-- Penetration testing and a security review of the Gemini integration after DC8.
+- Penetration testing.
+- **Security review of the Gemini integration (DC8 delivered; review now
+  concrete).** The provider module, key handling, data boundary and
+  allowance are built and tested against a stubbed transport, and
+  `docs/SECURITY.md` documents them. **The review cannot be completed until
+  an API key exists**, because no request has ever been made to the real
+  service: what needs checking against reality is the live request/response
+  shape, the provider's own error bodies, and that nothing in a real failure
+  path echoes the key. Until then the integration should be treated as
+  unexercised, not as working.
 
 ### I.3 Performance and capacity
 - **NFR-001 — validate the approved minimum of ≥ 1,000 registered customer
   accounts** with realistic order history, after D-NFR-01 defines the
   concurrency, throughput, response-time and resource targets. Not yet
   measured; no claim is made that it is met [NFR-001; PRODUCTION_READINESS C2].
-- Unbounded queries / 200-row caps beyond the product pagination entries (POS-014, ADMIN-017) [C6].
+- ~~Unbounded queries / 200-row caps beyond the product pagination entries~~
+  — **closed 2026-11-20** by POS-014 and ADMIN-017, and **verified by
+  measurement**: at 1,000 customers / 10,000 orders, page 50 of the staff
+  queue costs the same as page 1 (see NFR-001) [C6].
+- **Sales report performance — ADDRESSED (DC12, 2026-11-20).** `_rows()` in
+  `app/services/sales.py` now uses **one grouped aggregate** over
+  `payment_ledger_entries` instead of three correlated scalar subqueries
+  (about 30,000 executions per twelve-month report). Equivalence was proven
+  before the change shipped — both queries run over a disposable
+  10,000-order database and compared row by row across four ranges,
+  identical throughout, including the NULL-versus-zero distinction on the
+  1,793 orders with no payment, which decides whether an order counts as
+  paid. Measured, same database, medians of five warm runs: `totals_for`
+  **247 ms → 91 ms**, `_rows` 254 ms → 153 ms, `build_report` 250 ms →
+  232 ms. **Two corrections:** the original 778 ms included cold
+  query-compilation (warm, it was already ~250 ms), and the subqueries were
+  *a* cause rather than *the* cause — `Totals.add` runs ~35,000 times
+  because each completed order joins four breakdown buckets and sometimes a
+  fifth. That remainder is **deliberately left in Python**: moving it to SQL
+  means several more grouped queries over the most financially sensitive
+  data for a bounded gain on an admin page that delays no order. Figures and
+  reasoning are at the call site. Re-time on MySQL (§1 of
+  `docs/MYSQL_VERIFICATION.md`), where the old shape may have been worse.
 - Capacity otherwise unknown: concurrent users, throughput, resource use [C1, C3–C5].
 - Local LLM: synchronous CPU generation, one model copy per worker [#20a–24, #27].
 

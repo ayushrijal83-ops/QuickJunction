@@ -30,7 +30,7 @@ if defined MYSQL_SVC goto :check_service
 
 echo.
 echo     MySQL was not found on this computer.
-echo     MySQL Server must be installed before Quick Junction can create its database.
+echo     MySQL Server must be installed before TAVORA can create its database.
 echo     Follow docs\DATABASE_SETUP_GUIDE.md, section 4 "Install MySQL Server".
 echo.
 echo     If MySQL IS installed in another folder, type the full path to mysql.exe,

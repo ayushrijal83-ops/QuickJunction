@@ -36,7 +36,7 @@ Conventional style: `type(scope): summary` — `feat`, `fix`, `chore`, `docs`,
 4. Create an annotated tag on the merge commit and push it:
 
    ```
-   git tag -a vX.Y.Z -m "Quick Junction vX.Y.Z — <one-line summary>"
+   git tag -a vX.Y.Z -m "TAVORA vX.Y.Z — <one-line summary>"
    git push origin vX.Y.Z
    ```
 

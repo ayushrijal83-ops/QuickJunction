@@ -29,12 +29,25 @@ MIGRATION_DATABASE_URL = os.environ.get("MIGRATION_DATABASE_URL") or None
 def get_engine():
     if MIGRATION_DATABASE_URL:
         return sa.create_engine(MIGRATION_DATABASE_URL)
+
+    # Known issue #13, closed in DC17. The Flask-Migrate template orders
+    # these the other way round -- legacy first, modern as the fallback --
+    # which on Flask-SQLAlchemy 3.1 takes the deprecated path on *every*
+    # migration and emits:
+    #
+    #   DeprecationWarning: 'get_engine' is deprecated and will be removed
+    #   in Flask-SQLAlchemy 3.2.
+    #
+    # Nothing broke, because the removal in 3.2 raises AttributeError and
+    # the old fallback caught it. But a deprecation that fires on every run
+    # is noise that hides the next one, and the modern attribute has been
+    # correct since 3.0. Modern first; the legacy call is kept for
+    # Flask-SQLAlchemy<3 and Alchemical, which have no `.engine`.
+    db = current_app.extensions['migrate'].db
     try:
-        # this works with Flask-SQLAlchemy<3 and Alchemical
-        return current_app.extensions['migrate'].db.get_engine()
-    except (TypeError, AttributeError):
-        # this works with Flask-SQLAlchemy>=3
-        return current_app.extensions['migrate'].db.engine
+        return db.engine
+    except AttributeError:
+        return db.get_engine()
 
 
 def get_engine_url():

@@ -49,7 +49,7 @@ else:
     device = "cpu"
 
 print("=" * 60)
-print("Quick Junction - Qwen3-0.6B Local Model Test")
+print("TAVORA - Qwen3-0.6B Local Model Test")
 print("=" * 60)
 
 print(f"PyTorch version : {torch.__version__}")
@@ -97,7 +97,7 @@ print("Model loaded successfully.")
 print("\n[3/3] Generating response...")
 
 prompt = """
-You are an AI assistant for a restaurant called Quick Junction.
+You are an AI assistant for a restaurant called TAVORA.
 
 Customer:
 I want something spicy with chicken under Rs. 500.

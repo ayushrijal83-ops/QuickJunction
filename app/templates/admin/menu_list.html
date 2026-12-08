@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Menu items &mdash; Quick Junction Admin{% endblock %}
+{% block title %}Menu items &mdash; TAVORA Admin{% endblock %}
 
 {% block content %}
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -9,7 +9,7 @@
   </div>
   <div class="d-flex gap-2">
     {# Shown for admins only; the route enforces the role regardless. #}
-    {% if current_user and current_user.role.value == "admin" %}
+    {% if can("menu.manage") %}
       <a class="btn btn-outline-secondary" href="{{ url_for('admin_menu.category_list') }}">Categories</a>
       <a class="btn btn-primary" href="{{ url_for('admin_menu.menu_create') }}">New menu item</a>
     {% endif %}
@@ -52,7 +52,7 @@
                 {% endif %}
               </td>
               <td class="text-end">
-                {% if current_user and current_user.role.value == "admin" %}
+                {% if can("menu.manage") %}
                   <a class="btn btn-sm btn-outline-primary"
                      href="{{ url_for('admin_menu.menu_edit', item_id=item.id) }}">Edit</a>
                   <a class="btn btn-sm btn-outline-secondary"
@@ -68,7 +68,7 @@
 {% else %}
   <div class="qj-empty border rounded-3 bg-white">
     <h2 class="h5">No menu items yet</h2>
-    {% if current_user and current_user.role.value == "admin" %}
+    {% if can("menu.manage") %}
       <p class="mb-3">Create a category first, then add menu items to it.</p>
       <a class="btn btn-primary" href="{{ url_for('admin_menu.menu_create') }}">New menu item</a>
     {% else %}

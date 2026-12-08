@@ -1,8 +1,27 @@
-{# Dashboard and page building blocks. Presentation only. #}
+{# Dashboard and page building blocks. Presentation only.
+
+   UI redesign (2026-11-21): these macros are where the design system meets
+   the pages. `page_head` is new and replaces the three different heading
+   patterns the audit found; `action` gained variants so a page can ask for
+   a clay or ghost button by name instead of spelling out classes. #}
+
+{# One page heading for every operations page: eyebrow, title, optional
+   sub-line, and an actions slot that stays on the same row at desktop
+   width and wraps to its own row on a phone. #}
+{% macro page_head(title, eyebrow=none, sub=none, id="page-title") %}
+  <div class="qj-page-head">
+    <div class="qj-page-head__text">
+      {% if eyebrow %}<p class="qj-eyebrow mb-1">{{ eyebrow }}</p>{% endif %}
+      <h1 id="{{ id }}">{{ title }}</h1>
+      {% if sub %}<p class="qj-page-head__sub">{{ sub }}</p>{% endif %}
+    </div>
+    {% if caller %}<div class="qj-page-head__actions">{{ caller() }}</div>{% endif %}
+  </div>
+{% endmacro %}
 
 {% macro kpi(label, value, note=none, href=none, variant="", icon=none, col="col-6 col-lg-3") %}
   <div class="{{ col }}">
-    {% if href %}<a class="qj-tile h-100 rounded-4" href="{{ href }}">{% endif %}
+    {% if href %}<a class="qj-tile h-100" href="{{ href }}">{% endif %}
     <div class="qj-kpi {{ 'qj-kpi--' ~ variant if variant else '' }}">
       {% if icon %}<span class="qj-kpi__icon" aria-hidden="true"><i class="bi bi-{{ icon }}"></i></span>{% endif %}
       <div class="qj-kpi__label">{{ label }}</div>
@@ -13,14 +32,27 @@
   </div>
 {% endmacro %}
 
-{% macro action(label, href, primary=false, icon=none) %}
-  <a class="btn btn-sm {{ 'btn-primary' if primary else 'btn-outline-secondary' }}" href="{{ href }}">{% if icon %}<i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>{% endif %}{{ label }}</a>
+{# A page action. `variant` names a button from the design system --
+   primary | clay | outline | ghost | danger -- so pages stop spelling out
+   class lists and the system stays the single place a button is defined.
+   `primary=true` is kept for the callers written before variants existed. #}
+{% set ACTION_VARIANTS = {
+  "primary": "qj-btn qj-btn--primary",
+  "clay": "qj-btn qj-btn--clay",
+  "outline": "qj-btn qj-btn--outline",
+  "ghost": "qj-btn qj-btn--ghost",
+  "danger": "qj-btn qj-btn--danger-soft",
+  "glass": "qj-btn qj-btn--glass",
+} %}
+{% macro action(label, href, primary=false, icon=none, variant=none, size="sm") %}
+  {% set key = variant or ("primary" if primary else "outline") %}
+  <a class="{{ ACTION_VARIANTS.get(key, ACTION_VARIANTS['outline']) }} qj-btn--{{ size }}" href="{{ href }}">{% if icon %}<i class="bi bi-{{ icon }}" aria-hidden="true"></i>{% endif %}{{ label }}</a>
 {% endmacro %}
 
 {% macro section(title, link_label=none, link_href=none, icon=none) %}
-  <div class="card-header d-flex justify-content-between align-items-center gap-2">
-    <h2 class="qj-section-title">{% if icon %}<i class="bi bi-{{ icon }} me-2 text-secondary" aria-hidden="true"></i>{% endif %}{{ title }}</h2>
-    {% if link_href %}<a class="small fw-semibold text-decoration-none" href="{{ link_href }}">{{ link_label }} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>{% endif %}
+  <div class="card-header">
+    <h2 class="qj-section-title">{% if icon %}<i class="bi bi-{{ icon }} text-secondary" aria-hidden="true"></i>{% endif %}{{ title }}</h2>
+    {% if link_href %}<a class="qj-btn qj-btn--link qj-btn--sm" href="{{ link_href }}">{{ link_label }} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>{% endif %}
   </div>
 {% endmacro %}
 
@@ -28,9 +60,9 @@
 {% macro empty(icon, title, text=none, cta_label=none, cta_href=none, compact=false) %}
   <div class="qj-empty {{ 'qj-empty--compact' if compact }}">
     <div class="qj-empty__icon" aria-hidden="true"><i class="bi bi-{{ icon }}"></i></div>
-    <h2 class="{{ 'h6' if compact else 'h5' }}">{{ title }}</h2>
+    <h2 class="qj-empty__title {{ 'h6' if compact else 'h5' }} mb-0">{{ title }}</h2>
     {% if text %}<p class="{{ 'small mb-2' if compact else 'mb-3' }}">{{ text }}</p>{% endif %}
-    {% if cta_href %}<a class="btn {{ 'btn-sm btn-outline-primary' if compact else 'btn-primary' }}" href="{{ cta_href }}">{{ cta_label }}</a>{% endif %}
+    {% if cta_href %}<a class="qj-btn {{ 'qj-btn--outline qj-btn--sm' if compact else 'qj-btn--clay' }}" href="{{ cta_href }}">{{ cta_label }}</a>{% endif %}
   </div>
 {% endmacro %}
 

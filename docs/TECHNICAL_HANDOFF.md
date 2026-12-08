@@ -1,4 +1,15 @@
-# Quick Junction — Complete Technical Architecture & Developer Handover
+# Quick Junction — Complete Technical Architecture & Developer Handover
+
+> **Former product name:** Quick Junction was the former product name. The product was subsequently rebranded as TAVORA. This is a historical record and is kept as written; "Quick Junction" below refers to the product as it was then named.
+
+
+> **Dated record (INT-005, reviewed 2026-11-20).** This document records the
+> state of the project when it was written. Migration heads, revision counts,
+> test figures and feature lists in it are historical; the head is now `c3a9e5d17f64`
+> (25 revisions) and `docs/STATUS.md` is the current-state document. Nothing
+> here has been rewritten, so that the record of what was true at the time
+> survives.
+
 
 **Audience:** a developer who will maintain, extend, or take ownership of Quick
 Junction.

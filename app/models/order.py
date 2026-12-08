@@ -135,6 +135,18 @@ class Order(db.Model):
         sa.Numeric(10, 2), nullable=False, server_default="0", default=Decimal("0.00")
     )
 
+    # POS-006: one free-text note for the whole order -- an allergy, "no
+    # onions", a request from the table. Entered by staff at the till or by
+    # the customer at checkout, bounded here and in the service, escaped at
+    # render time like every other value. Shown on the staff order page and
+    # on the kitchen board (KITCHEN-005).
+    notes: Mapped[str | None] = mapped_column(sa.String(500), nullable=True)
+
+    # POS-005: when the order's lines were last edited after it was placed.
+    # NULL means never. The kitchen board uses it to mark a ticket that
+    # changed while it may already have been cooking.
+    items_changed_at: Mapped[datetime | None] = mapped_column(sa.DateTime, nullable=True)
+
     # Orders placed before sources existed were all web checkouts, hence the
     # ONLINE default (also what the migration backfills).
     source: Mapped[OrderSource] = mapped_column(
@@ -171,13 +183,23 @@ class Order(db.Model):
         sa.DateTime, server_default=sa.func.now(), onupdate=sa.func.now(), nullable=False
     )
 
-    # M7.5.1: net amount settled via the payment ledger (payments minus
-    # refunds/corrections). The M7.5.1 migration backfills it once from the
-    # existing payments table; M7.5.2's app/services/payment_ledger.py then
-    # maintains it going forward for any order paid/refunded through that
-    # (not yet route-wired) service. Orders still going through the legacy
-    # app/services/payments.py keep whatever value the one-time backfill
-    # set and nothing updates it further -- see the M7.5.2 report.
+    # Net amount settled: payments, less refunds, plus corrections and
+    # adjustments. **A projection, not a source** -- the authoritative
+    # record is payment_ledger_entries, and
+    # app/services/payment_ledger.py is the only writer of either. The
+    # M7.5.1 migration backfilled this once from the legacy payments
+    # table; every change since comes from the ledger service, which
+    # maintains the two together under an order row lock.
+    #
+    # Every interface that shows what an order owes reads this column
+    # (FIN-001/005/008), so nothing else may move it.
+    # tests/test_cross_role_consistency.py re-derives it from the ledger
+    # rows independently and asserts the two agree.
+    #
+    # (Corrected 2026-11-20, INT-005 DOC-09: this comment previously said
+    # orders going through "the legacy app/services/payments.py" keep a
+    # stale backfilled value. That service was retired in M7.5.4.7 and the
+    # file no longer exists.)
     amount_settled: Mapped[Decimal] = mapped_column(
         sa.Numeric(10, 2), nullable=False, server_default="0", default=Decimal("0.00")
     )
@@ -226,6 +248,10 @@ class OrderItem(db.Model):
 
     quantity: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     line_total: Mapped[Decimal] = mapped_column(sa.Numeric(10, 2), nullable=False)
+
+    # POS-006: a note for this line only ("extra spicy"), as opposed to
+    # Order.notes which is about the whole order.
+    notes: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
 
     order: Mapped[Order] = relationship(back_populates="items")
     menu_item: Mapped["MenuItem"] = relationship()  # noqa: F821

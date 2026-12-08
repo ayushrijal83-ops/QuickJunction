@@ -1,8 +1,11 @@
 """Admin account management (M4): list accounts, invite staff, issue
-password-reset codes, activate and deactivate.
+password-reset codes, activate, deactivate, and change a workforce member's
+role (DC1: AUTH-016/017, ADMIN-006).
 
-ADMIN only (``require_role``), POST + CSRF for every change, and the
-services re-check the actor's role. The subject account comes from the URL's
+Gated by ``accounts.manage`` -- role changes by ``organization.admins.manage``
+or ``branch.members.manage``, whichever the change needs -- POST + CSRF for
+every change, and the services re-check the actor and the target themselves
+(AUTH-009/012). The subject account comes from the URL's
 ``<int:...>`` converter and is re-fetched; no route reads a role, status or
 user id from the form, so there is nothing to escalate with.
 
@@ -24,12 +27,16 @@ from app.services.accounts import (
     AccountError,
     invite_staff,
     issue_password_reset,
+    account_history,
     list_accounts,
+    search_accounts,
     open_invitation_user_ids,
     set_active,
 )
 from app.services.audit import record_event
-from app.utils.authorization import get_current_user, require_role
+from app.services.workforce import WorkforceError, allowed_targets, change_role
+from app.utils.authorization import get_current_user
+from app.utils.permissions import Permission, permission_required
 from app.utils.request_meta import client_ip, user_agent
 
 admin_accounts_bp = Blueprint("admin_accounts", __name__, url_prefix="/admin/accounts")
@@ -55,16 +62,40 @@ def _flash_errors(exc: AccountError) -> None:
 
 
 @admin_accounts_bp.get("")
-@require_role(Role.ADMIN)
+@permission_required(Permission.ACCOUNTS_MANAGE)
 def account_list():
     raw_role = request.args.get("role", "")
     role = Role(raw_role) if raw_role in {r.value for r in Role} else None
-    return render_template("admin/accounts.html", accounts=list_accounts(role), role=role, roles=list(Role),
-                           invited=open_invitation_user_ids(), me=get_current_user())
+    # ADMIN-005: search, so finding one customer among many does not mean
+    # reading the whole list.
+    query_text = (request.args.get("q") or "").strip()[:60]
+    return render_template("admin/accounts.html",
+                           accounts=search_accounts(role, query_text) if query_text else list_accounts(role),
+                           role=role, roles=list(Role), query_text=query_text,
+                           invited=open_invitation_user_ids(), me=get_current_user(),
+                           allowed_targets=allowed_targets)
+
+
+@admin_accounts_bp.get("/<int:user_id>")
+@permission_required(Permission.ACCOUNTS_MANAGE)
+def account_detail(user_id: int):
+    """ADMIN-005: one account, and everything the restaurant knows about
+    them -- orders, money and bookings on one page.
+
+    Read-only. Every action (deactivate, reset, change role) stays on its
+    own POST route with its own target rules (AUTH-009), so opening a
+    colleague's page can never become a way to act on them.
+
+    Money comes from the ledger projection, never recomputed here."""
+    account = _target(user_id)
+    return render_template("admin/account_detail.html",
+                           history=account_history(account), account=account,
+                           invited=user_id in open_invitation_user_ids(),
+                           me=get_current_user(), allowed_targets=allowed_targets)
 
 
 @admin_accounts_bp.route("/invite", methods=["GET", "POST"])
-@require_role(Role.ADMIN)
+@permission_required(Permission.ORGANIZATION_MEMBERS_MANAGE)
 def invite():
     form = InviteStaffForm()
     if form.validate_on_submit():
@@ -85,7 +116,7 @@ def invite():
 
 
 @admin_accounts_bp.post("/<int:user_id>/reset")
-@require_role(Role.ADMIN)
+@permission_required(Permission.ACCOUNTS_MANAGE)
 def reset(user_id: int):
     target = _target(user_id)  # CSRF: app-wide CSRFProtect, as for admin_staff
     try:
@@ -112,12 +143,33 @@ def _set_active(user_id: int, active: bool):
 
 
 @admin_accounts_bp.post("/<int:user_id>/deactivate")
-@require_role(Role.ADMIN)
+@permission_required(Permission.ACCOUNTS_MANAGE)
 def deactivate(user_id: int):
     return _set_active(user_id, False)
 
 
 @admin_accounts_bp.post("/<int:user_id>/activate")
-@require_role(Role.ADMIN)
+@permission_required(Permission.ACCOUNTS_MANAGE)
 def activate(user_id: int):
     return _set_active(user_id, True)
+
+
+@admin_accounts_bp.post("/<int:user_id>/role")
+@permission_required(Permission.ACCOUNTS_MANAGE)
+def set_role(user_id: int):
+    """Change a workforce member's role (AUTH-016/017, ADMIN-006).
+
+    The route's own gate is ``accounts.manage``; the *change* is authorized
+    by ``app.services.workforce.change_role``, which requires
+    ``organization.admins.manage`` or ``branch.members.manage`` as the
+    change demands and applies the target rules R1-R3 and D-AUTH-09. The
+    Owner role is never assignable here (CLI only, AUTH-014)."""
+    target = _target(user_id)
+    try:
+        changed = change_role(target, request.form.get("role"), actor=get_current_user())
+    except WorkforceError as exc:
+        _flash_errors(exc)
+    else:
+        if changed:
+            flash(f"{target.username} is now {target.role.value}.", "success")
+    return redirect(url_for("admin_accounts.account_list"))
