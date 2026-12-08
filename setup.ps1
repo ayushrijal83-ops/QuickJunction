@@ -209,12 +209,51 @@ $MigrationExit = $LASTEXITCODE
 if ($MigratorUrl) { Remove-Item Env:MIGRATION_DATABASE_URL -ErrorAction SilentlyContinue }
 if ($MigrationExit -ne 0) { Die 'Migration failed.' }
 
-Step 'Seeding demo data (idempotent)'
-& $VPy scripts\seed_demo.py
-if ($LASTEXITCODE -ne 0) { Write-Host 'Seeding failed; continuing.' -ForegroundColor Yellow }
+$IsProd = $envText -match '(?m)^APP_ENV=production\s*$'
+if (-not $IsProd) {
+    Step 'Seeding demo data (idempotent)'
+    & $VPy scripts\seed_demo.py
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Seeding failed; continuing.' -ForegroundColor Yellow }
+} else {
+    if ((Read-Host 'Create an administrator account now? (y/N)') -eq 'y') {
+        & $VPy -m flask --app run.py create-admin
+    }
+
+    # ------------------------------------------------------------ tunnel
+    if ($envText -match '(?m)^CLOUDFLARE_TUNNEL_TOKEN=(\S+)') {
+        $TunnelToken = $Matches[1]
+        if (-not (Get-Service cloudflared -ErrorAction SilentlyContinue)) {
+            Step 'Installing the Cloudflare Tunnel service (HTTPS access for other devices)'
+            Require-Admin 'install the Cloudflare Tunnel service'
+            if (-not (Get-Command cloudflared -ErrorAction SilentlyContinue)) { Winget-Install 'Cloudflare.cloudflared' }
+            cloudflared service install $TunnelToken
+            if ($LASTEXITCODE -ne 0) { Die 'cloudflared service install failed; check CLOUDFLARE_TUNNEL_TOKEN.' }
+        }
+        Write-Host 'Cloudflare Tunnel service installed.'
+    } else {
+        Write-Host 'No CLOUDFLARE_TUNNEL_TOKEN in .env: only this PC can open TAVORA.' -ForegroundColor Yellow
+    }
+
+    # ------------------------------------------------------------ shortcuts
+    Step 'Creating TAVORA shortcuts (Desktop, and Startup so it runs at sign-in)'
+    $Shell = New-Object -ComObject WScript.Shell
+    foreach ($dir in [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Startup')) {
+        $lnk = $Shell.CreateShortcut((Join-Path $dir 'TAVORA.lnk'))
+        $lnk.TargetPath = (Resolve-Path $VPy).Path
+        $lnk.Arguments = 'tavora_server.py'
+        $lnk.WorkingDirectory = $Root
+        $lnk.WindowStyle = 7   # minimized
+        $lnk.Save()
+    }
+}
 
 # ---------------------------------------------------------------- run
 $Port = if ($envText -match '(?m)^FLASK_RUN_PORT=(\d+)') { $Matches[1] } else { '5000' }
+if ($IsProd) {
+    Step "Starting TAVORA (production) at http://localhost:$Port"
+    & $VPy tavora_server.py
+    exit
+}
 $Url = "http://127.0.0.1:$Port"
 Step "Starting TAVORA at $Url  (Ctrl+C to stop)"
 Write-Host 'Demo logins: customer / staff / admin  password: demo-password-1'

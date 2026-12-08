@@ -17,6 +17,10 @@ PyMySQL==1.2.0
 
 python-dotenv==1.2.2
 
+# Production WSGI server for the restaurant install (tavora_server.py).
+# Pure Python and runs on Windows, unlike gunicorn.
+waitress==3.0.2
+
 # Redis client (S1): shared rate-limit counters, so every worker enforces the
 # same limits (app/utils/ratelimit.py). Imported only when REDIS_URL is set;
 # without it the limiter counts in each process's memory, so development and

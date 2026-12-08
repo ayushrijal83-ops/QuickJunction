@@ -85,6 +85,13 @@ class BaseConfig:
     # process, refused by ProductionConfig. May carry a password, so it is
     # never logged. See docs/SECURITY.md section 22.
     REDIS_URL: str | None = os.environ.get("REDIS_URL") or None
+
+    # --- HQ link -----------------------------------------------------------
+    # Both set: tavora_server.py sends an outbound heartbeat to HQ every
+    # minute (app/services/hq_heartbeat.py). Either unset: no HQ contact at
+    # all. The token is a secret issued by HQ's `flask add-branch`.
+    HQ_URL: str | None = os.environ.get("HQ_URL") or None
+    HQ_TOKEN: str | None = os.environ.get("HQ_TOKEN") or None
     # Connect and read timeout for that store. Short on purpose: when Redis
     # does not answer in time the limiter falls back to in-memory counting
     # rather than hold up a login.
@@ -250,6 +257,8 @@ class BaseConfig:
             raise ConfigError(
                 f"{cls.__name__}: REDIS_URL must be a redis://, rediss:// or unix:// URL (value not shown)."
             )
+        if cls.HQ_URL and not hq_url_is_safe(cls.HQ_URL):
+            raise ConfigError("HQ_URL must be https:// (plain http only to localhost), so the token is never sent in the clear.")
         if not 50 <= cls.REDIS_SOCKET_TIMEOUT_MS <= 2000:
             raise ConfigError("REDIS_SOCKET_TIMEOUT_MS must be 50-2000.")
         if set(cls.RATE_LIMITS) != set(BaseConfig.RATE_LIMITS):
@@ -345,7 +354,9 @@ class ProductionConfig(BaseConfig):
                 "DATABASE_URL connects as the MySQL root account. Use the dedicated "
                 "application account instead -- see docs/MYSQL_SETUP_HANDOFF.md section 5."
             )
-        if not cls.REDIS_URL:
+        # tavora_server.py sets TAVORA_SINGLE_PROCESS: one waitress process,
+        # so in-memory counters already are the shared store.
+        if not cls.REDIS_URL and os.environ.get("TAVORA_SINGLE_PROCESS") != "1":
             raise ConfigError(
                 "Production requires REDIS_URL: without a shared store each worker would "
                 "enforce rate limits on its own. See docs/SECURITY.md section 22."
@@ -365,6 +376,15 @@ def redis_url_is_supported(url: str | None) -> bool:
     except ValueError:
         return False
     return parts.scheme == "unix" and bool(parts.path)
+
+
+def hq_url_is_safe(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
 
 
 def _parse_database_url(uri: str | None):
