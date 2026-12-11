@@ -1,6 +1,6 @@
 # Working state
 
-**Last updated:** 2026-12-08
+**Last updated:** 2026-12-11
 **Read this first; update it at the end of every session.**
 
 ## Where things stand
@@ -16,7 +16,11 @@ HQ, and grows the AI assistant.
 | QuickJunction | `main` | Yes, everything up to `75eb2b3` (pushed 2026-12-08). CI run 48098058627 was started for it |
 | TavoraHQ | `main` | No remote yet: `8f1d6c2`, `b2bd02a` |
 
-CI on `f5c1d7e` failed on MySQL (5 upgrade-safety tests). The fix, `ffb5cbd`, is pushed: **check that run 48098058627 is green**, especially `test-mysql`, which runs the new migration `d5f1a8c3e297` for the first time.
+**CI (checked 2026-12-11):** run 48098157992 on `fc24cb6`: SQLite, Redis and
+pip-audit green; MySQL hit the 45-min job timeout at 87% with **no failures**
+(the suite roughly doubled: SQLite 7 -> 14 min, MySQL 22 -> ~50 min). The MySQL
+timeout in `.github/workflows/ci.yml` is now 75 min (uncommitted). Once pushed,
+confirm `test-mysql` goes green, including migration `d5f1a8c3e297`.
 
 ## Done in the 2026-12-08 session
 
@@ -52,7 +56,7 @@ end-to-end run (branch → HQ → stubbed Google) passed.
    - Start the installable-app plan below with step A (Windows service) and step B (first-run setup page)?
    - Is the restaurants' internet reliable? This decides whether to build step F, offline network access.
 
-1. **Check CI run 48098058627.** If `test-mysql` fails, fix it first.
+1. **Commit and push the CI timeout change, then confirm `test-mysql` is green.** If it fails, fix it first. If the suite keeps growing, consider splitting the MySQL job.
 2. **Real Gemini call:** none has been made. Set `GEMINI_API_KEY` and `GEMINI_MODEL` in HQ's `.env`. The RMS default `gemini-2.0-flash` may be retired; choose a current model.
 3. **Deploy HQ:**
    - a server behind HTTPS (Cloudflare Tunnel to port 8000);

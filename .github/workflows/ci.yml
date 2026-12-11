@@ -89,7 +89,7 @@ jobs:
   test-mysql:
     name: Tests (MySQL 8.0)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75  # suite ~50 min on MySQL since the DC1-DC17 tests
     services:
       mysql:
         image: mysql:8.0
