@@ -8,16 +8,16 @@
 RMS v1 is feature-complete for its approved scope. The 2026-12-19 session
 built the restaurant install path (installer, Windows service, LAN HTTPS
 without internet, first-run wizard, scheduled backups) and finished HQ's
-migrations and backup monitoring. **Nothing from this session is committed
-or pushed** (the user did not authorize it). Item-by-item status:
+migrations and backup monitoring. **Committed locally on 2026-12-19
+(user-approved); not pushed.** Item-by-item status:
 `docs/PILOT_COMPLETION_TRACKER.md`.
 
 ### Git
 
 | Repo | Branch | State |
 |---|---|---|
-| QuickJunction | `main` @ `8b8d74d` (pushed) | large uncommitted working tree from 2026-12-19 |
-| TavoraHQ | `main` @ `6d251d6`, no remote | uncommitted: migrations, backup status, serve.py, README |
+| QuickJunction | `main` | `15a94cb` + this docs commit, local only; `origin/main` is still `8b8d74d` |
+| TavoraHQ | `main` @ `3f17690` | local only, no remote |
 
 ## Done on 2026-12-19
 
@@ -60,8 +60,7 @@ or pushed** (the user did not authorize it). Item-by-item status:
 
 ## Next steps (in order)
 
-1. **Ask the user to commit** (both repos) and push RMS; confirm CI
-   `test-mysql` is green.
+1. **Ask the user before pushing RMS**, then confirm CI `test-mysql` is green.
 2. **Run the installer on a clean Windows PC/VM** and tick
    `docs/guides/PILOT_CHECKLIST.md` §1. It has been built, never executed.
 3. **Answer D-LEGAL-01 / D-POS-02** (accountant or IRD): possibly blocks the pilot.
