@@ -215,7 +215,7 @@ class BaseConfig:
     GEMINI_API_KEY: str | None = os.environ.get("GEMINI_API_KEY") or None
 
     # D-AI-04 (which model) is open; this is a default, not a decision.
-    GEMINI_MODEL: str = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+    GEMINI_MODEL: str = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 
     # A **hard** monthly request allowance (approved plan §2.4): at 100% the
     # assistant pauses rather than warning and continuing. Zero means no

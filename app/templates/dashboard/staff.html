@@ -5,7 +5,7 @@
    the kitchen board (KITCHEN-003), the staff queue and the table board
    (POS-011). Pure HTML -- no script, so the page follows the floor even
    with scripting off. D-UX-02 allows a proposed default; this is it. #}
-{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block head %}<noscript><meta http-equiv="refresh" content="30"></noscript><meta name="qj-auto-refresh" content="30">{% endblock %}
 {% block ops_context %}{{ local_now().strftime("%A, %d %B %Y") }}{% endblock %}
 
 {% set occupied = namespace(n=0) %}

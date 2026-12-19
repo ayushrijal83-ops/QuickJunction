@@ -1,0 +1,48 @@
+<!--
+  WinSW definition of the TAVORA Windows service. WinSW reads the XML file
+  that sits next to TavoraService.exe and has the same name; %BASE% is that
+  folder, the TAVORA install directory.
+
+    TavoraService.exe install | start | stop | restart | status | uninstall
+
+  Starts with Windows (delayed, so MySQL is up first), restarts after a
+  crash, and stops cleanly: WinSW sends Ctrl+C, tavora_server.py closes its
+  listeners, and only after stoptimeout is the process killed.
+-->
+<service>
+  <id>TAVORA</id>
+  <name>TAVORA Restaurant Server</name>
+  <description>Runs TAVORA for this restaurant's tills, phones and kitchen screens over the local network. Works without internet.</description>
+
+  <executable>%BASE%\runtime\python\python.exe</executable>
+  <arguments>"%BASE%\tavora_server.py"</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <env name="TAVORA_NO_BROWSER" value="1"/>
+  <env name="PYTHONUNBUFFERED" value="1"/>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <!-- A crash restarts the server; the delays grow so a fault that recurs
+       instantly (MySQL not up yet, a port taken) does not spin the CPU. -->
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>20 sec</stoptimeout>
+
+  <!-- Console output of the server, rotated; the application's own logs are
+       logs\app.log and logs\security.log. -->
+  <logpath>%BASE%\logs\service</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+
+  <!-- Least privilege: not LocalSystem. install.ps1 grants this account
+       write access to instance\ and logs\ and read access to .env only. -->
+  <serviceaccount>
+    <username>NT AUTHORITY\LocalService</username>
+  </serviceaccount>
+</service>

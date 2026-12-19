@@ -145,3 +145,38 @@
   syncThemeButtons();
   initToasts();
 })();
+
+/* Self-recovering auto-refresh for live pages (kitchen, tables, order
+   lists, an open order). A page opts in with
+   <meta name="qj-auto-refresh" content="SECONDS">; its <noscript> meta
+   refresh is the no-JavaScript fallback. Before reloading, ask the server
+   for the page: only reload when it answers. Otherwise show a
+   "reconnecting" banner and retry every 5 s, so a Wi-Fi drop or a server
+   restart recovers by itself instead of stranding the screen on the
+   browser's "site can't be reached" page, which never refreshes. */
+(function () {
+  var marker = document.querySelector('meta[name="qj-auto-refresh"]');
+  if (!marker || !window.fetch) { return; }
+  var seconds = parseInt(marker.getAttribute("content"), 10) || 30;
+  function showLost() {
+    if (document.getElementById("qj-connection-lost")) { return; }
+    var banner = document.createElement("div");
+    banner.id = "qj-connection-lost";
+    banner.className = "alert alert-warning m-0 rounded-0 text-center";
+    banner.setAttribute("role", "alert");
+    banner.textContent = "Connection to the TAVORA server lost. Reconnecting\u2026 What is shown may be out of date.";
+    document.body.insertBefore(banner, document.body.firstChild);
+  }
+  function attempt() {
+    fetch(window.location.href, { cache: "no-store", credentials: "same-origin" })
+      .then(function (response) {
+        if (!response.ok) { throw new Error(String(response.status)); }
+        window.location.reload();
+      })
+      .catch(function () {
+        showLost();
+        window.setTimeout(attempt, 5000);
+      });
+  }
+  window.setTimeout(attempt, seconds * 1000);
+})();

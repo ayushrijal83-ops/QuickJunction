@@ -10,6 +10,21 @@ under an assumption because a decision was missing, that is stated and the
 assumption is named — those entries need *confirming*, which is cheaper than
 deciding from scratch.
 
+## Update, 2026-12-19 — pilot-completion mission
+
+No decision was answered on the owner's behalf. What changed:
+
+- **D-AI-04:** the default model `gemini-2.0-flash` was **shut down by Google
+  on 2026-06-01**, so the assistant could not have worked. The default is
+  now `gemini-3.6-flash` (stable on 2026-12-19, Google's named replacement);
+  still a default, not a decision. HQ's `.env.example` names it too.
+- **D-CFG-04:** the mission brief asked for a guided first-run setup. Built
+  as a **server-console wizard** (`flask first-run`, started by the
+  installer), not a web page, so Admin/Owner creation stays CLI-only as
+  designed. Confirm or ask for a web wizard.
+- **New: Group 4 — legal and operations** (below): D-LEGAL-01..04 and
+  D-OPS-01..02. **D-LEGAL-01 may be a second pilot blocker.**
+
 ## How to use this
 
 The decisions divide into three groups by what they actually hold up, which
@@ -20,6 +35,7 @@ is not the same as how interesting they are:
 | **1 — Blocks the pilot** | 1 | A restaurant could trade on a receipt that is missing a legally required field. |
 | **2 — Confirms what is already built** | 6 | Working code stays formally unapproved; a later change becomes a rewrite rather than a tweak. |
 | **3 — New scope, nothing is blocked** | 20 | Those features stay absent. The application works without them. **D-INV-02** is the exception to "nothing is blocked": leaving it unanswered risks a failed SQLite→MySQL upgrade rather than a missing feature. |
+| **4 — Legal and operations (added 2026-12-19)** | 6 | **D-LEGAL-01** may block the pilot: if IRD enlistment is required, TAVORA's bill cannot be used as a tax invoice until it is. The others shape receipts, retention and the installer. |
 
 Group 1 is the only one with a deadline. **Groups 2 and 3 do not block a
 pilot** — the application is complete and self-consistent without them.
@@ -211,7 +227,7 @@ moves rather than disappears.
 
 **Question.** Which model, and what per-installation limits?
 
-**Built as:** `gemini-2.0-flash` by default, overridable by
+**Built as:** `gemini-3.6-flash` by default since 2026-12-19 (`gemini-2.0-flash` was shut down 2026-06-01), overridable by
 `GEMINI_MODEL`; a **hard** monthly request allowance that pauses the
 assistant at 100%; `AI_MONTHLY_REQUEST_ALLOWANCE` defaults to **zero**, so
 an installation that has not been given a budget cannot spend.
@@ -613,6 +629,67 @@ breakdown has a category nobody can explain.
 
 ---
 
+# Group 4 — Legal and operations (added 2026-12-19)
+
+**Evidence status.** Verified from official sources: the Inland Revenue
+Department publishes an *Electronic Invoice Procedure, 2074* (amended; IRD
+content 5490) and an urgent notice on issuing invoices electronically (IRD
+content 8070). **Not verified from official text:** what they require of a
+restaurant. Vendor websites claim that VAT invoices printed by software are
+valid only from IRD-enlisted billing software, that some businesses must
+connect to IRD's CBMS, and that cloud billing must be hosted in Nepal. Treat
+those as questions for an accountant or the IRD, not as facts.
+
+## D-LEGAL-01 — Does TAVORA need IRD enlistment before issuing receipts?
+
+**Question.** Under the Electronic Invoice Procedure, 2074 (as amended), may a
+VAT- or PAN-registered restaurant issue computer-printed bills from TAVORA,
+or must the software first be enlisted with the IRD (and, if applicable,
+report to CBMS)? **Possibly a pilot blocker**: if enlistment is required, a
+restaurant cannot legally use TAVORA's bill as its tax invoice until it is.
+
+**Who answers:** an accountant or the IRD. **Engineering cost after the
+answer:** enlistment is an application process plus whatever technical
+conditions it sets (audit trail, numbering, CBMS sync); unknown until read.
+TAVORA already runs on the restaurant's own server in Nepal.
+
+## D-LEGAL-02 — Receipt fields (the open part of D-POS-02)
+
+Seller PAN/VAT number, buyer PAN for B2B, fiscal year, invoice number and
+date in BS, VAT shown separately at 13%, "Tax Invoice" vs "Abbreviated Tax
+Invoice" wording, Nepali-language requirements. **Nothing is printed until
+confirmed**; adding fields to `app/templates/staff/receipt.html` is small.
+
+## D-LEGAL-03 — Record retention
+
+How many years orders, payments, refunds and audit rows must be kept, and in
+what form. Today: kept indefinitely in MySQL; audit rows follow
+`flask audit retention`. Backups default to the last 14 nights.
+
+## D-LEGAL-04 — Receipt numbering
+
+Today the bill number is the order id (owner decision 2026-11-20): unique and
+increasing, but cancelled orders leave gaps and it does not restart per
+fiscal year. Confirm that this satisfies the procedure, or specify the
+required series.
+
+## D-OPS-01 — Bundling MySQL in the installer
+
+`TAVORA-Setup.exe` does not contain MySQL: it installs it with `winget`
+(internet needed once) or uses an existing server. Bundling MySQL Community
+(GPL) inside a commercial installer needs a licensing decision (GPL terms or
+an Oracle commercial licence), or a switch to MariaDB. **Recommendation:**
+keep winget/existing for the pilot.
+
+## D-OPS-02 — LAN HTTPS via a local certificate authority
+
+Built (2026-12-19) because devices must work with the internet down: each
+device installs the restaurant's CA certificate once. Alternative: plain
+HTTP on the LAN (no device setup, but passwords cross the Wi-Fi in clear).
+**Recommendation:** confirm the local CA.
+
+---
+
 # Summary
 
 | Decision | Blocks | Recommendation |
@@ -644,6 +721,12 @@ breakdown has a category nobody can explain.
 | D-CFG-03 | UX-010 | let the pilot drive it |
 | D-CFG-04 | UX-011 | scripts only |
 | D-SCOPE-01 | report clarity | keep, documented as reserved |
+| **D-LEGAL-01** | **possibly the pilot** | ask an accountant / the IRD whether enlistment is required |
+| D-LEGAL-02 | the pilot (= D-POS-02) | answer with D-LEGAL-01 |
+| D-LEGAL-03 | retention policy | ask the accountant |
+| D-LEGAL-04 | numbering | confirm order id as bill number, or specify |
+| D-OPS-01 | installer size/licence | keep winget for the pilot |
+| D-OPS-02 | device setup | confirm local CA |
 
 **If you answer only one thing, answer D-POS-02.** Everything else can
 follow the pilot; a receipt cannot.

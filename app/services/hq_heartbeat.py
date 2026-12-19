@@ -5,13 +5,16 @@ Nothing here is in a request path: it runs on a daemon thread started by
 tavora_server.py, and any failure is logged and retried next minute, so a
 restaurant trades exactly the same with HQ or the internet down.
 
-The payload is identity and version only -- no customer, order, staff or
-money data leaves the premises.
+The payload is identity, version and backup health only -- no customer,
+order, staff or money data leaves the premises. Backup health is two values
+(did the last backup succeed, and when did one last succeed), read from
+instance/backup_status.json; never a file name, path or database content.
 """
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import threading
 import time
 import urllib.request
@@ -41,7 +44,20 @@ def build_payload(app: Flask) -> dict:
         "organization_name": identity.organization_name,
         "app_version": __version__,
         "db_revision": revision,
+        **backup_health(app),
     }
+
+
+def backup_health(app: Flask) -> dict:
+    """``backup_ok`` / ``last_backup_at`` from the scheduled backup's status
+    file; both None until a backup has run."""
+    try:
+        status = json.loads((Path(app.instance_path) / "backup_status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        status = {}
+    ok = status.get("ok")
+    return {"backup_ok": ok if isinstance(ok, bool) else None,
+            "last_backup_at": status.get("last_success_at") if isinstance(status.get("last_success_at"), str) else None}
 
 
 def send_heartbeat(app: Flask) -> int:

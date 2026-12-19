@@ -3,7 +3,7 @@
 {% block title %}Tables &mdash; TAVORA Staff{% endblock %}
 {# POS-011: the board refreshes itself, like the kitchen board and the
    order queue (D-UX-02: no new infrastructure, works with no JavaScript). #}
-{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block head %}<noscript><meta http-equiv="refresh" content="30"></noscript><meta name="qj-auto-refresh" content="30">{% endblock %}
 
 {% block ops_context %}Floor plan{% endblock %}
 

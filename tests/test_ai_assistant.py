@@ -65,7 +65,7 @@ def ai_on(app):
     """Cloud AI switched on with a key and an allowance. Nothing reaches the
     network: every test that gets this far also stubs the transport."""
     app.config.update(AI_ENABLED=True, GEMINI_API_KEY=KEY,
-                      AI_MONTHLY_REQUEST_ALLOWANCE=100, GEMINI_MODEL="gemini-2.0-flash")
+                      AI_MONTHLY_REQUEST_ALLOWANCE=100, GEMINI_MODEL="gemini-3.6-flash")
     yield app
     app.config.update(AI_ENABLED=False, GEMINI_API_KEY=None, AI_MONTHLY_REQUEST_ALLOWANCE=0)
 
@@ -537,7 +537,7 @@ def test_a_successful_request_records_what_the_provider_reported(w, ai_on, trans
     assert event.outcome is AIOutcome.SUCCEEDED
     assert event.provider is AIProvider.GEMINI
     assert event.request_kind is AIRequestKind.INSIGHT
-    assert event.model == "gemini-2.0-flash"
+    assert event.model == "gemini-3.6-flash"
     assert event.actor_id == w.accounts["admin"].id
     assert (event.prompt_tokens, event.completion_tokens, event.total_tokens) == (120, 30, 150)
     assert event.reason is None

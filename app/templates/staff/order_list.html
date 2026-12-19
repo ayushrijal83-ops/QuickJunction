@@ -6,7 +6,7 @@
    order page use (D-UX-02): no new infrastructure, works with no
    JavaScript. Only while looking at live work -- a filtered history page
    does not need to poll. #}
-{% block head %}{% if page.filters.status == "active" %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
+{% block head %}{% if page.filters.status == "active" %}<noscript><meta http-equiv="refresh" content="30"></noscript><meta name="qj-auto-refresh" content="30">{% endif %}{% endblock %}
 
 {% block ops_context %}Service &middot; order queue{% endblock %}
 

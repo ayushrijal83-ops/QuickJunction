@@ -8,6 +8,11 @@
    Charts are server-rendered bars from the same report -- no chart library,
    no client-side data fetch. #}
 {% block business %}
+{% if backup_alert %}
+<div class="alert alert-danger d-flex align-items-center gap-2" role="alert">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><span><strong>Backups:</strong> {{ backup_alert }}</span>
+</div>
+{% endif %}
 <h2 class="qj-eyebrow mb-2">Sales</h2>
 <div class="row g-3 mb-3 qj-reveal qj-reveal-2">
   {{ kpi("Today's net sales", today.totals.net | money, today.totals.orders ~ " completed", url_for('reports.sales', range='today'), "accent", "cash-coin") }}

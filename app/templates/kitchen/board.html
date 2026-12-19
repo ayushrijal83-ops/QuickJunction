@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% from "partials/_dashboard.html" import kpi %}
 
-{# A wall screen: refresh every 30 s. Pure HTML; the page works without it. #}
-{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{# A wall screen: refresh every 30 s. app.js does it, checking the server
+   answers first, so a Wi-Fi drop or a server restart shows "reconnecting" and
+   recovers by itself instead of stranding the screen on the browser's error
+   page. Without JavaScript the plain meta refresh still works. #}
+{% block head %}<noscript><meta http-equiv="refresh" content="30"></noscript><meta name="qj-auto-refresh" content="30">{% endblock %}
 {# KITCHEN-004: the count rides in the tab title too, so the alert is
    visible when the board is not the foreground window. #}
 {% block title %}{% if waiting %}({{ waiting }}) {% endif %}Kitchen &mdash; TAVORA Staff{% endblock %}

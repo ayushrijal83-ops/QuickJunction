@@ -41,6 +41,109 @@ def _is_interactive() -> bool:
     return sys.stdin.isatty()
 
 
+def set_env_values(path, values: dict[str, str]) -> None:
+    """Set ``KEY=value`` lines in a .env file, replacing existing keys and
+    appending new ones; every other line is kept as it was."""
+    for key, value in values.items():
+        if "\n" in value or "\r" in value:
+            raise click.ClickException(f"{key} cannot contain a line break.")
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    pending = dict(values)
+    for i, line in enumerate(lines):
+        key = line.split("=", 1)[0].strip()
+        if key in pending:
+            lines[i] = f"{key}={pending.pop(key)}"
+    lines += [f"{k}={v}" for k, v in pending.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _first_run() -> None:
+    """The guided setup. Creates the first administrator and makes them the
+    Owner, saves the restaurant details, and records the optional HQ link and
+    off-machine backup folder in .env. Admin and Owner creation stay CLI-only
+    on purpose (no web route can create either); nothing secret is echoed or
+    logged. Running it again on a set-up installation changes nothing."""
+    from config import BASE_DIR, hq_url_is_safe
+    from app.models.enums import ReceiptPaperWidth
+    from app.services.ownership import OwnershipError, current_owner, designate_owner
+    from app.services.restaurant import RestaurantError, RestaurantInput, get_restaurant, update_restaurant
+    from app.models.user import Role, User
+    from app.extensions import db
+
+    if current_owner() is not None or db.session.query(User).filter_by(role=Role.ADMIN).first():
+        click.echo("TAVORA is already set up: an administrator exists. Nothing was changed.")
+        click.echo("Use the Settings pages after signing in, or 'flask create-admin' for another admin.")
+        return
+
+    click.echo("\n== 1/4  Restaurant ==")
+    name = click.prompt("Restaurant name").strip()
+    phone = click.prompt("Phone (optional)", default="", show_default=False).strip()
+    address = click.prompt("Address (optional)", default="", show_default=False).strip()
+    width = click.prompt("Receipt paper width", type=click.Choice([w.value for w in ReceiptPaperWidth]),
+                         default=ReceiptPaperWidth.MM80.value)
+
+    click.echo("\n== 2/4  Owner account (the person who runs the restaurant) ==")
+    while True:
+        username = click.prompt("Username").strip()
+        email = click.prompt("Email").strip()
+        password = click.prompt("Password", hide_input=True)
+        confirm = click.prompt("Confirm password", hide_input=True)
+        try:
+            admin = create_admin(RegistrationInput(username=username, email=email,
+                                                   password=password, password_confirm=confirm))
+            break
+        except RegistrationError as exc:
+            for messages in exc.errors.values():
+                for message in messages:
+                    click.echo(f"  - {message}", err=True)
+            click.echo("Please try again.")
+    try:
+        designate_owner(admin.username, operator=admin.username, reason="First-run setup")
+    except OwnershipError as exc:
+        _ownership_failed_echo(exc)
+    current = get_restaurant()
+    try:
+        update_restaurant(admin, RestaurantInput(
+            name=name, tagline=current.tagline, address=address or None, phone=phone or None,
+            email=current.email, default_locale=getattr(current.default_locale, "value", "en"),
+            receipt_paper_width=width))
+    except RestaurantError as exc:
+        for field, messages in exc.errors.items():
+            click.echo(f"  - {field}: {'; '.join(messages)} (fix it later in Settings > Restaurant)", err=True)
+
+    env_path = BASE_DIR / ".env"
+    click.echo("\n== 3/4  Backups ==")
+    click.echo("A backup runs every night on this PC. A second copy on a USB drive or another")
+    click.echo("computer protects you if this PC's disk fails.")
+    offsite = click.prompt("Folder for the second copy (blank to skip)", default="", show_default=False).strip()
+    if offsite:
+        set_env_values(env_path, {"QJ_BACKUP_OFFSITE_DIR": offsite})
+
+    click.echo("\n== 4/4  TAVORA HQ (optional: remote monitoring and the AI assistant) ==")
+    click.echo("The restaurant works fully without HQ. Leave blank if you have no HQ link yet.")
+    hq_url = click.prompt("HQ address (https://...)", default="", show_default=False).strip()
+    if hq_url:
+        if not hq_url_is_safe(hq_url):
+            click.echo("  - HQ must be an https:// address. Skipped; add HQ_URL to .env later.", err=True)
+        else:
+            token = click.prompt("HQ branch token", hide_input=True).strip()
+            values = {"HQ_URL": hq_url, "HQ_TOKEN": token}
+            if click.confirm("Turn on the AI business assistant (questions and sales summaries go through HQ to Gemini)?",
+                             default=False):
+                values["AI_ENABLED"] = "true"
+            set_env_values(env_path, values)
+
+    click.echo("\nSetup complete. Sign in as the owner at http://localhost:5000")
+    click.echo("Other devices: open http://<this PC's address>/ once to install the certificate.")
+    click.echo("If you entered HQ or backup settings, restart the TAVORA service to apply them.")
+
+
+def _ownership_failed_echo(exc) -> None:
+    for messages in exc.errors.values():
+        for message in messages:
+            click.echo(f"  - {message}", err=True)
+
+
 def register_cli(app: Flask) -> None:
     @app.cli.command("create-admin")
     def create_admin_command() -> None:
@@ -80,6 +183,13 @@ def register_cli(app: Flask) -> None:
 
         click.echo("Administrator created successfully.")
         click.echo(f"Username: {user.username}")
+
+    @app.cli.command("first-run")
+    def first_run_command() -> None:
+        """Guided first-run setup on the server (the installer starts it)."""
+        if not _is_interactive():
+            raise click.ClickException("first-run must be run from an interactive terminal.")
+        _first_run()
 
     @app.cli.group("installation")
     def installation_group() -> None:

@@ -62,10 +62,11 @@ def _counts_by_group(text: str) -> dict[int, int]:
 
 
 def test_every_group_has_a_heading(register):
-    """Three groups are described in the prose; three must exist."""
+    """Four groups are described in the prose; four must exist. (Three until
+    2026-12-19, when Group 4 -- legal and operations -- was added.)"""
     groups = sorted(int(m.group(1)) for m in GROUP.finditer(register))
-    assert groups == [1, 2, 3], (
-        "the register describes three groups; found headings for "
+    assert groups == [1, 2, 3, 4], (
+        "the register describes four groups; found headings for "
         f"{groups}. A missing heading silently moves its decisions into "
         "the group above — which is how six 'confirm what is built' "
         "items came to sit under 'Blocks the pilot'."
@@ -92,8 +93,9 @@ def test_every_decision_identifier_is_unique(register):
     ids = DECISION.findall(register)
     duplicates = {i for i in ids if ids.count(i) > 1}
     assert not duplicates, f"repeated decision identifiers: {sorted(duplicates)}"
-    assert len(ids) == 27, (
-        f"{len(ids)} decision sections found, expected 27. If a decision was "
+    # 27 until 2026-12-19: Group 4 added D-LEGAL-01..04 and D-OPS-01..02.
+    assert len(ids) == 33, (
+        f"{len(ids)} decision sections found, expected 33. If a decision was "
         "genuinely added or answered, update this number and the documents "
         "listed in test_quoting_documents_agree_on_the_total."
     )

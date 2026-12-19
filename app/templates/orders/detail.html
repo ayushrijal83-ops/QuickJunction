@@ -8,7 +8,7 @@
     infrastructure, and it works with no JavaScript). It stops once the
     order reaches a terminal state, so a finished page does not keep
     polling. 30 s matches the kitchen board's interval. -#}
-{% block head %}{% if order.status.value not in ("completed", "cancelled") %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
+{% block head %}{% if order.status.value not in ("completed", "cancelled") %}<noscript><meta http-equiv="refresh" content="30"></noscript><meta name="qj-auto-refresh" content="30">{% endif %}{% endblock %}
 
 {% block content %}
 <nav aria-label="breadcrumb">

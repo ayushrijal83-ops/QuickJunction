@@ -15,9 +15,12 @@ here and say so.
 
 The boundary today, and what each half means:
 
-* **Route level is OFF.** `require_role` decides on `users.role` alone.
-  The shadow evaluator runs beside it and its answer is thrown away. This
-  is AUTH-008, and it waits on D-AUTH-05.
+* **Route level is ON (AUTH-008).** Every one of the 74 workforce routes is
+  gated by `permission_required`, which authorizes from the resolved
+  membership context. `require_role` survives only as `customer_required`
+  on customer routes, which the shadow evaluator does not map, so shadow
+  mode is inert and writes no disagreement rows. (Corrected 2026-12-19: this
+  bullet said route level was OFF long after DC1 had switched it on.)
 * **Service level is ON.** `authorize()` → `has_permission()` →
   `permissions_for()` decides from the membership role, and services such
   as `place_staff_order` call it. This is AUTH-007 + AUTH-009, and it
@@ -115,21 +118,38 @@ def test_a_context_with_no_membership_role_holds_nothing(app, db):
 
 
 # =============================================================================
-# route level is OFF — the half D-AUTH-05 still gates
+# route level is ON — every workforce route goes through permission_required
 # =============================================================================
 
 
+def test_every_workforce_route_is_enforced_by_its_mapped_permission(app):
+    """AUTH-008: each workforce (method, rule) pair is gated by
+    ``permission_required`` with exactly the permission the policy maps to
+    it, and no permission-gated route is missing from that map."""
+    from app.services.authz_shadow import ROUTE_PERMISSIONS
+
+    seen = {}
+    for rule in app.url_map.iter_rules():
+        permission = getattr(app.view_functions[rule.endpoint], "required_permission", None)
+        for method in rule.methods - {"HEAD", "OPTIONS"}:
+            key = f"{method} {rule.rule}"
+            if key in ROUTE_PERMISSIONS or permission is not None:
+                seen[key] = permission
+    assert seen == dict(ROUTE_PERMISSIONS)
+
+
 def test_require_role_decides_on_the_global_role_alone(app, db):
-    """`require_role` must not consult the membership policy. The moment it
-    does, AUTH-008 has happened — and that needs the owner, not a commit."""
+    """`require_role` now gates customer routes only (`customer_required`);
+    it must stay a plain global-role check so a customer gate never starts
+    answering from a workforce policy."""
     from app.utils import authorization
 
     source = inspect.getsource(authorization.require_role)
     assert "user.role in roles" in source
     for forbidden in ("permissions_for", "has_permission", "authorize("):
         assert forbidden not in source, (
-            f"require_role now reaches {forbidden}; route-level enforcement "
-            "would be live. That is AUTH-008 and it is not approved."
+            f"require_role now reaches {forbidden}; workforce routes use "
+            "permission_required, customer routes must not."
         )
 
 

@@ -110,9 +110,9 @@ def api_key() -> str | None:
 
 def model_name() -> str:
     try:
-        return str(current_app.config.get("GEMINI_MODEL") or "gemini-2.0-flash")
+        return str(current_app.config.get("GEMINI_MODEL") or "gemini-3.6-flash")
     except RuntimeError:
-        return "gemini-2.0-flash"
+        return "gemini-3.6-flash"
 
 
 def redacted(text: str) -> str:

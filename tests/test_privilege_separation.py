@@ -313,7 +313,7 @@ def test_live_privilege_separation_drill(privsep_live):
             cur.execute("SET FOREIGN_KEY_CHECKS = 0")
             cur.execute("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s", (db,))
             for (table,) in cur.fetchall():
-                cur.execute(f"DROP TABLE `{table}`")
+                cur.execute(f"DROP TABLE `{db}`.`{table}`")  # admin has no default schema
             cur.execute("SET FOREIGN_KEY_CHECKS = 1")
 
             for h in hosts:
@@ -374,6 +374,6 @@ def test_live_privilege_separation_drill(privsep_live):
             cur.execute("SET FOREIGN_KEY_CHECKS = 0")
             cur.execute("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s", (db,))
             for (table,) in cur.fetchall():
-                cur.execute(f"DROP TABLE `{table}`")
+                cur.execute(f"DROP TABLE `{db}`.`{table}`")  # admin has no default schema
             cur.execute("SET FOREIGN_KEY_CHECKS = 1")
         admin.close()

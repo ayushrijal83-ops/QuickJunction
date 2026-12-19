@@ -47,5 +47,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     if TABLE not in sa.inspect(op.get_bind()).get_table_names():
         return
-    op.drop_index("ix_ai_chat_messages_user_id_id", table_name=TABLE)
+    # Drop the table alone: MySQL refuses to drop ix_ai_chat_messages_user_id_id
+    # first because it backs fk_ai_chat_messages_user_id (error 1553).
     op.drop_table(TABLE)

@@ -13,7 +13,11 @@ query logic and no new money arithmetic. Data scope follows RBAC:
 
 from __future__ import annotations
 
-from datetime import timedelta
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from flask import current_app
 
 from app.extensions import db
 from app.models.order import OrderStatus
@@ -79,5 +83,34 @@ def admin() -> dict:
         # Trend and hourly-activity charts: the same report, over 7 days.
         week=build_report(today - timedelta(days=6), today, "Last 7 days"),
         pending_staff=db.session.query(User).filter_by(role=Role.STAFF, staff_approved=False).count(),
+        backup_alert=backup_alert(),
     )
     return data
+
+
+# A daily backup that has not succeeded for this long has missed at least one run.
+BACKUP_STALE_AFTER = timedelta(hours=26)
+
+
+def backup_alert(now: datetime | None = None) -> str | None:
+    """A warning when the scheduled backup (scripts/scheduled_backup.py)
+    failed or stopped running; None when it is healthy. Reads only the
+    status file that script writes, which holds no secret."""
+    path = Path(current_app.instance_path) / "backup_status.json"
+    try:
+        status = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        status = None
+    if not status:
+        if current_app.config.get("ENV_NAME") != "production":
+            return None
+        return "No backup has run yet. Check the \"TAVORA Backup\" scheduled task."
+    if not status.get("ok"):
+        return f"The last backup failed: {status.get('error') or 'unknown error'}. See logs/backup.log."
+    try:
+        last = datetime.fromisoformat(status["last_success_at"])
+    except (KeyError, TypeError, ValueError):
+        return "The backup status file is unreadable. See logs/backup.log."
+    if (now or datetime.now(timezone.utc)) - last > BACKUP_STALE_AFTER:
+        return f"No successful backup since {last:%Y-%m-%d %H:%M} UTC. See logs/backup.log."
+    return None

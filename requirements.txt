@@ -21,6 +21,13 @@ python-dotenv==1.2.2
 # Pure Python and runs on Windows, unlike gunicorn.
 waitress==3.0.2
 
+# HTTPS for the restaurant network (tavora_lan.py): POS terminals, phones and
+# the kitchen screen connect directly, with no internet. Pure Python TLS
+# server; waitress has none. Its two dependencies are pinned with it.
+cheroot==11.1.2
+jaraco.functools==4.6.0
+more-itertools==11.1.0
+
 # Redis client (S1): shared rate-limit counters, so every worker enforces the
 # same limits (app/utils/ratelimit.py). Imported only when REDIS_URL is set;
 # without it the limiter counts in each process's memory, so development and
@@ -31,6 +38,9 @@ redis==8.1.0
 # Password hashing (Argon2id) and email validation for WTForms' Email().
 argon2-cffi==25.1.0
 email-validator==2.3.0
+# email-validator's DNS library, pinned at the release that fixes
+# CVE-2026-114605 and CVE-2026-128089 (found by pip-audit, 2026-12-19).
+dnspython==2.9.2; python_version >= "3.11"  # 2.9 needs 3.11+: CI and the installer runtime are 3.11; a 3.10 dev venv keeps 2.8
 
 # Recommendation engine (M06): TF-IDF + cosine similarity, computed
 # in-process. This is a *runtime web* dependency, not part of the AI stack
