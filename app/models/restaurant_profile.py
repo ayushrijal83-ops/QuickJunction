@@ -86,6 +86,18 @@ class RestaurantProfile(db.Model):
         nullable=False,
         server_default=ReceiptPaperWidth.MM80.value,
     )
+    # QR table ordering (migration a9c4e2f7b1d3). Off until the owner turns
+    # it on; bills and PDFs are visible to a guest's own session once it is.
+    qr_ordering_enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False,
+                                                      server_default=sa.false())
+    qr_bill_enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True,
+                                                  server_default=sa.true())
+    qr_pdf_enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True,
+                                                 server_default=sa.true())
+    # False: every phone that scans orders and pays on its own. True: a guest
+    # may invite others at the table into their session (one shared bill).
+    qr_shared_sessions: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False,
+                                                     server_default=sa.false())
     updated_by_id: Mapped[int | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime, server_default=sa.func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

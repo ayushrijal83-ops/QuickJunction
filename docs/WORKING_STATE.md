@@ -58,8 +58,28 @@ migrations and backup monitoring. **Committed locally on 2026-12-19
 
 **Tests (local):** see "Test results" below.
 
+## In progress: QR table ordering (2026-12-19, uncommitted, user has not approved a commit)
+
+Guests scan a table QR, order from their phone and see their own bill and PDF.
+Built in `app/services/table_qr.py`, `app/routes/table_order.py` (guest,
+`/t/...`), admin routes in `app/routes/tables.py`, migration `a9c4e2f7b1d3`
+(new head), templates `app/templates/table_order/` and `tables/qr_*.html`.
+New deps: segno, fpdf2 (+Pillow, fonttools, defusedxml). Guest pages run over
+plain HTTP on the LAN (port 80 listener passes `/t/` through), D-QR-01..04
+recorded. Guide `docs/guides/QR_ORDERING.md`; status in the tracker. Pins
+updated: routes 93→110, workforce map 74→83, rate limits +2, decisions 33→37,
+migration head.
+
+QR tests (local): SQLite full suite 5692 passed, 0 failed, 103 skipped
+(environmental). MySQL 8.0.46 (disposable), the 40 affected test files (orders,
+checkout, payments, kitchen, POS, MySQL drills, every migration, QR): 674
+passed, 30 skipped (SQLite-only), 1 xfailed, 0 failed. A full MySQL run was not
+completed locally (the matrix test crawls on the scratch server); CI will run it.
+Redis tests not run locally (Docker daemon off). Installer not rebuilt with QR.
+
 ## Next steps (in order)
 
+0. **QR table ordering is uncommitted:** ask the user to approve a commit; then rebuild `TAVORA-Setup.exe`.
 1. **Ask the user before pushing RMS**, then confirm CI `test-mysql` is green.
 2. **Run the installer on a clean Windows PC/VM** and tick
    `docs/guides/PILOT_CHECKLIST.md` §1. It has been built, never executed.

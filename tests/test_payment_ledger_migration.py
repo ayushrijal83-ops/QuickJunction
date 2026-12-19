@@ -749,6 +749,11 @@ def test_a_failed_downgrade_keeps_everything_and_restores_enforcement(tmp_path, 
             ledger_before = _rows("SELECT order_id, entry_type, amount FROM payment_ledger_entries "
                                   "ORDER BY id")
 
+            # Step below the QR-ordering revision first (it rebuilds orders too),
+            # so the injected failure lands in this module's own revision.
+            db.session.remove()
+            downgrade(revision="d5f1a8c3e297")
+            db.session.remove()
             with _foreign_keys_enforced() as returned:
                 with _fail_on(fragment):
                     with pytest.raises(SystemExit):

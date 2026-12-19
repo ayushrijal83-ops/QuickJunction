@@ -8,13 +8,13 @@ state changes are POST + CSRF (app-wide ``CSRFProtect``) and audited.
 
 from __future__ import annotations
 
-from flask import Blueprint, abort, flash, redirect, render_template, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from app.extensions import db
 from app.models.audit_log import AuditEvent
 from app.models.restaurant_table import RestaurantTable, TableStatus
 from app.models.user import Role
-from app.routes.forms import TableForm, TableStatusForm
+from app.routes.forms import CSRFOnlyForm, TableForm, TableStatusForm
 from app.services.audit import record_event
 from app.services.tables import (
     ALLOWED_TABLE_TRANSITIONS,
@@ -25,7 +25,7 @@ from app.services.tables import (
     list_tables,
     update_table,
 )
-from app.utils.authorization import get_current_user
+from app.utils.authorization import get_current_user
 from app.utils.permissions import Permission, permission_required
 from app.utils.request_meta import client_ip, user_agent
 
@@ -117,3 +117,123 @@ def edit(table_id: int):
             flash(f"{table.name} updated.", "success")
             return redirect(url_for("tables.board"))
     return render_template("tables/form.html", form=form, table=table)
+
+
+# --- QR table ordering: codes and settings ------------------------------------------------------
+# Tables' QR codes are managed with tables.manage (Owner, Admin, Manager); whether
+# guests may order at all is an operating setting (settings.pricing.manage).
+
+@tables_bp.get("/admin/tables/qr")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_codes():
+    from app.services import table_qr
+
+    return render_template("tables/qr_list.html", tables=list_tables(), base_url=table_qr.base_url(),
+                           settings=table_qr.settings(), qr_url=table_qr.qr_url)
+
+
+@tables_bp.get("/admin/tables/<int:table_id>/qr")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_preview(table_id: int):
+    from app.services import table_qr
+
+    table = _get_table(table_id)
+    if not table.qr_token:
+        abort(404)
+    return render_template("tables/qr_preview.html", table=table, url=table_qr.qr_url(table))
+
+
+def _qr_download(table_id: int, kind: str):
+    from flask import Response
+
+    from app.services import table_qr
+
+    table = _get_table(table_id)
+    if not table.qr_token:
+        abort(404)
+    body, mimetype = (table_qr.qr_png(table), "image/png") if kind == "png" else (table_qr.qr_pdf([table]),
+                                                                                    "application/pdf")
+    response = Response(body, mimetype=mimetype)
+    if request.args.get("download"):
+        response.headers["Content-Disposition"] = f'attachment; filename="table-{table.name}-qr.{kind}"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@tables_bp.get("/admin/tables/<int:table_id>/qr.png")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_png(table_id: int):
+    return _qr_download(table_id, "png")
+
+
+@tables_bp.get("/admin/tables/<int:table_id>/qr.pdf")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_pdf(table_id: int):
+    return _qr_download(table_id, "pdf")
+
+
+@tables_bp.get("/admin/tables/qr.pdf")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_pdf_all():
+    from flask import Response
+
+    from app.services import table_qr
+
+    tables = [t for t in list_tables() if t.qr_token and t.qr_active]
+    if not tables:
+        flash("No active table QR codes to print.", "error")
+        return redirect(url_for("tables.qr_codes"))
+    response = Response(table_qr.qr_pdf(tables), mimetype="application/pdf")
+    response.headers["Content-Disposition"] = 'attachment; filename="table-qr-codes.pdf"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@tables_bp.post("/admin/tables/qr/generate")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_generate():
+    from app.services import table_qr
+
+    if CSRFOnlyForm().validate_on_submit():
+        count = table_qr.generate_missing(get_current_user(), ip_address=client_ip())
+        flash(f"Created QR codes for {count} table(s)." if count else "Every table already has a QR code.",
+              "success")
+    return redirect(url_for("tables.qr_codes"))
+
+
+@tables_bp.post("/admin/tables/<int:table_id>/qr/regenerate")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_regenerate(table_id: int):
+    from app.services import table_qr
+
+    table = _get_table(table_id)
+    if CSRFOnlyForm().validate_on_submit():
+        table_qr.regenerate(table, get_current_user(), ip_address=client_ip())
+        flash(f"New QR code for {table.name}. Printed copies of the old one no longer work.", "success")
+    return redirect(url_for("tables.qr_codes"))
+
+
+@tables_bp.post("/admin/tables/<int:table_id>/qr/active")
+@permission_required(Permission.TABLES_MANAGE)
+def qr_set_active(table_id: int):
+    from app.services import table_qr
+
+    table = _get_table(table_id)
+    if CSRFOnlyForm().validate_on_submit():
+        active = request.form.get("active") == "1"
+        table_qr.set_active(table, active, get_current_user(), ip_address=client_ip())
+        flash(f"QR code for {table.name} {'switched on' if active else 'switched off'}.", "success")
+    return redirect(url_for("tables.qr_codes"))
+
+
+@tables_bp.post("/admin/tables/qr/settings")
+@permission_required(Permission.SETTINGS_PRICING_MANAGE)
+def qr_settings():
+    from app.services import table_qr
+
+    if CSRFOnlyForm().validate_on_submit():
+        changed = table_qr.update_settings(get_current_user(), {flag: request.form.get(flag) == "1"
+                                                               for flag in table_qr.QR_FLAGS},
+                                           ip_address=client_ip())
+        flash("QR ordering settings saved." if changed else "Nothing changed.", "success")
+    return redirect(url_for("tables.qr_codes"))

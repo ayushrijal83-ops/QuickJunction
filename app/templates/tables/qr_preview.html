@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}QR code &mdash; {{ table.name }}{% endblock %}
+{% block ops_context %}Table QR code{% endblock %}
+{% block content %}
+<div class="qj-page-header d-print-none">
+  <div><div class="qj-eyebrow">Table QR code</div><h1>{{ table.name }}</h1></div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-primary" href="{{ url_for('tables.qr_pdf', table_id=table.id) }}" target="_blank" rel="noopener"><i class="bi bi-printer me-1" aria-hidden="true"></i>Print (PDF)</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('tables.qr_codes') }}">Back</a>
+  </div>
+</div>
+<div class="text-center p-4 bg-white text-dark rounded">
+  <h2 class="h3">{{ restaurant.name }}</h2>
+  <p class="display-6 fw-bold">Table {{ table.name }}</p>
+  <img src="{{ url_for('tables.qr_png', table_id=table.id) }}" alt="QR code for table {{ table.name }}" width="320" height="320">
+  <p class="h5 mt-3">Scan to view the menu &amp; order</p>
+  <p class="small text-secondary d-print-none">{{ url }}{% if not table.qr_active %} &middot; <strong class="text-danger">switched off</strong>{% endif %}</p>
+</div>
+{% endblock %}

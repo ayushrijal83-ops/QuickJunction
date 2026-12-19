@@ -92,6 +92,12 @@ class BaseConfig:
     # all. The token is a secret issued by HQ's `flask add-branch`.
     HQ_URL: str | None = os.environ.get("HQ_URL") or None
     HQ_TOKEN: str | None = os.environ.get("HQ_TOKEN") or None
+
+    # --- QR table ordering -------------------------------------------------
+    # What printed table QR codes point at, e.g. http://192.168.1.20 (with a
+    # DHCP reservation) or http://tavora.local. Unset: this PC's mDNS name
+    # (http://<pc-name>.local). Changing it means reprinting the QR codes.
+    TAVORA_QR_BASE_URL: str | None = os.environ.get("TAVORA_QR_BASE_URL") or None
     # Connect and read timeout for that store. Short on purpose: when Redis
     # does not answer in time the limiter falls back to in-memory counting
     # rather than hold up a login.
@@ -111,6 +117,8 @@ class BaseConfig:
         "checkout": (8, 5 * 60),           # checkout submissions per customer
         "reservation": (10, 5 * 60),       # booking submissions per customer
         "ai_explanation": (4, 60),         # explanation page loads per customer
+        "qr_scan": (30, 5 * 60),           # table QR scans per IP (token probing)
+        "qr_order": (8, 5 * 60),           # QR order submissions per guest session
     }
 
     # --- account codes (M4) ------------------------------------------------

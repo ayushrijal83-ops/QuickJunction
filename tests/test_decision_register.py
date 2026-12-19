@@ -93,9 +93,10 @@ def test_every_decision_identifier_is_unique(register):
     ids = DECISION.findall(register)
     duplicates = {i for i in ids if ids.count(i) > 1}
     assert not duplicates, f"repeated decision identifiers: {sorted(duplicates)}"
-    # 27 until 2026-12-19: Group 4 added D-LEGAL-01..04 and D-OPS-01..02.
-    assert len(ids) == 33, (
-        f"{len(ids)} decision sections found, expected 33. If a decision was "
+    # 27 until 2026-12-19: Group 4 added D-LEGAL-01..04 and D-OPS-01..02, then
+    # QR table ordering added D-QR-01..04.
+    assert len(ids) == 37, (
+        f"{len(ids)} decision sections found, expected 37. If a decision was "
         "genuinely added or answered, update this number and the documents "
         "listed in test_quoting_documents_agree_on_the_total."
     )

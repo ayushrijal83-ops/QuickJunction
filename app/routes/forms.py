@@ -396,3 +396,7 @@ class ReservationSettingsForm(FlaskForm):
         InputRequired(message="Enter the booking horizon."),
         NumberRange(min=1, max=365, message="The horizon must be between 1 and 365 days."),
     ])
+
+
+class CSRFOnlyForm(FlaskForm):
+    """A button-only POST (QR regenerate, switch on/off): the CSRF token is the whole form."""

@@ -367,7 +367,7 @@ Numbering follows `docs/PROJECT_PROGRESS.md` "Known issues".
 
 **None in RMS v1. The scope is frozen** (`docs/RMS_FINAL_COMPLETION_REPORT.md`
 §8, `docs/HQ_HANDOFF.md`). What remains is the owner's: commit approval, the
-33 open decisions, and the hardware and credentials for the class-D and
+37 open decisions, and the hardware and credentials for the class-D and
 class-E requirements. HQ is the next project and must not be built in this
 codebase.
 

@@ -128,6 +128,20 @@ def _count(model, **filters):
 
 NEW_PASSWORD = "Changed-pass-77"
 
+_REMEMBERED: dict = {}
+
+
+def _remember_token(w):
+    _REMEMBERED["token"] = _fresh(RestaurantTable, w.table.id).qr_token
+
+
+def _qr_setting(flag):
+    from app.models.restaurant_profile import RestaurantProfile
+
+    db.session.expire_all()
+    row = db.session.get(RestaurantProfile, 1)
+    return row is not None and getattr(row, flag)
+
 ROUTES = [
     # --- public -----------------------------------------------------------------------------
     Route("/", "GET", "public"),
@@ -411,6 +425,41 @@ ROUTES = [
     Route("/admin/tables/<int:table_id>/edit", "GET", "admin", path=lambda w: f"/admin/tables/{w.table.id}/edit"),
     Route("/admin/tables/<int:table_id>/edit", "POST", "admin", path=lambda w: f"/admin/tables/{w.table.id}/edit",
           data=lambda w: {"name": "T1A", "capacity": 5}, ok_status=302, ok_location="/staff/tables"),
+    # QR table ordering (2026-12-19): code management needs tables.manage, the
+    # guest-ordering switches settings.pricing.manage -- both "admin" gates here.
+    Route("/admin/tables/qr", "GET", "admin", ok_text="Table QR codes"),
+    Route("/admin/tables/qr.pdf", "GET", "admin"),
+    Route("/admin/tables/qr/generate", "POST", "admin", data=lambda w: {}, ok_status=302,
+          ok_location="/admin/tables/qr"),
+    Route("/admin/tables/qr/settings", "POST", "admin", data=lambda w: {"qr_ordering_enabled": "1"},
+          ok_status=302, ok_location="/admin/tables/qr", note=EFFECT_NOTE,
+          effect=lambda w: bool(_qr_setting("qr_ordering_enabled"))),
+    Route("/admin/tables/<int:table_id>/qr", "GET", "admin", path=lambda w: f"/admin/tables/{w.table.id}/qr"),
+    Route("/admin/tables/<int:table_id>/qr.png", "GET", "admin",
+          path=lambda w: f"/admin/tables/{w.table.id}/qr.png"),
+    Route("/admin/tables/<int:table_id>/qr.pdf", "GET", "admin",
+          path=lambda w: f"/admin/tables/{w.table.id}/qr.pdf"),
+    Route("/admin/tables/<int:table_id>/qr/regenerate", "POST", "admin",
+          path=lambda w: f"/admin/tables/{w.table.id}/qr/regenerate", data=lambda w: {}, ok_status=302,
+          ok_location="/admin/tables/qr", note=EFFECT_NOTE,
+          prepare=lambda c, w: _remember_token(w),
+          effect=lambda w: _fresh(RestaurantTable, w.table.id).qr_token != _REMEMBERED.get("token")),
+    Route("/admin/tables/<int:table_id>/qr/active", "POST", "admin",
+          path=lambda w: f"/admin/tables/{w.table.id}/qr/active", data=lambda w: {"active": "0"}, ok_status=302,
+          ok_location="/admin/tables/qr", note=EFFECT_NOTE,
+          effect=lambda w: _fresh(RestaurantTable, w.table.id).qr_active is False),
+    # The guest pages. No gate: a guest is identified by the table-session
+    # cookie alone, which none of these classes holds, so each answers with
+    # its "no session" page (or the one invalid-code page) for everyone.
+    Route("/t/<token>", "GET", "public", path=lambda w: "/t/not-a-real-token", ok_status=404),
+    Route("/t/join/<secret>", "GET", "public", path=lambda w: "/t/join/not-a-session", ok_status=404),
+    Route("/t/menu", "GET", "public", ok_text="Scan the QR code on your table"),
+    Route("/t/cart", "POST", "public", data=lambda w: {"menu_item_id": w.item.id, "quantity": 1},
+          ok_text="Scan the QR code on your table"),
+    Route("/t/order", "GET", "public", ok_text="Scan the QR code on your table"),
+    Route("/t/order", "POST", "public", data=lambda w: {}, ok_text="Scan the QR code on your table"),
+    Route("/t/bill", "GET", "public", ok_text="Scan the QR code on your table"),
+    Route("/t/bill.pdf", "GET", "public", ok_text="Scan the QR code on your table"),
     Route("/admin/settings", "GET", "admin"),
     Route("/admin/settings", "POST", "admin", data=lambda w: {"tax_rate": "13", "staff_max_discount": "25"},
           ok_status=302, ok_location="/admin/settings"),
@@ -479,8 +528,9 @@ def test_route_inventory_is_complete(app):
     # organization overview; DC10 added the booking times, the two logo
     # routes and the public logo endpoint; deployment preparation added the
     # readiness probe; the completion campaign added the customer payment
-    # history (CUST-014); the assistant's "New chat" added one more.
-    assert len([r for r in rules if r.endpoint != "static"]) == 93
+    # history (CUST-014); the assistant's "New chat" added one more; QR table
+    # ordering (2026-12-19) added 9 admin and 8 guest routes.
+    assert len([r for r in rules if r.endpoint != "static"]) == 110
     assert [r.rule for r in rules if r.endpoint == "static"] == ["/static/<path:filename>"]
 
 

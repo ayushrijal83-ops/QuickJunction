@@ -778,7 +778,7 @@ def test_every_workforce_route_is_gated_by_exactly_its_mapped_permission(app):
     ``permission_required`` with the permission the O3.1 baseline mapped to
     that route -- not a role, not a different permission."""
     pairs = list(_workforce_views(app))
-    assert len(pairs) == 74  # + POST /admin/assistant/new
+    assert len(pairs) == 83  # + POST /admin/assistant/new; + 9 QR table-ordering routes (2026-12-19)
     for key, view, expected in pairs:
         assert getattr(view, "required_permission", None) is expected, key
 

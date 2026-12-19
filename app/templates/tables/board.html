@@ -21,6 +21,9 @@
   {% if current_user.role.value == "admin" %}
     <a class="btn btn-primary" href="{{ url_for('tables.new') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add table</a>
   {% endif %}
+  {% if can("tables.manage") %}
+    <a class="btn btn-outline-primary" href="{{ url_for('tables.qr_codes') }}"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>Table QR codes</a>
+  {% endif %}
 </div>
 
 <div class="qj-panel d-flex flex-wrap align-items-center justify-content-between gap-3 px-3 py-2 mb-4">

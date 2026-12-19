@@ -28,6 +28,7 @@ from app.models.pricing_settings import PricingSettings
 from app.models.restaurant_profile import RestaurantProfile
 from app.models.reservation import Reservation, ReservationStatus
 from app.models.stock_movement import MovementType, StockMovement
+from app.models.table_session import TableSession
 from app.models.user import Role, User
 
 __all__ = [
@@ -66,6 +67,7 @@ __all__ = [
     "Role",
     "StockMovement",
     "StockUnit",
+    "TableSession",
     "TableStatus",
     "User",
 ]

@@ -59,3 +59,24 @@ file in `docs/DECISIONS_PENDING.md`. Nothing is discarded.
   process and does not use Redis.
 - **UI/accessibility**: no redesign; the only UI change is the
   connection-lost banner (`role="alert"`).
+
+## QR table ordering and guest bills (2026-12-19, uncommitted)
+
+Guide: `docs/guides/QR_ORDERING.md`. Decisions: D-QR-01..04.
+
+| Item | IMPL | AUTO | MANUAL | BLOCKED by |
+|---|---|---|---|---|
+| Table QR tokens (random, unique, auto on create, kept on rename, regenerate invalidates, switch off/on, out of service refuses) | ✓ | ✓ | — | — |
+| QR PNG, single PDF, all-tables PDF, preview page, management + settings page | ✓ | ✓ | — | print legibility on real paper |
+| Migration a9c4e2f7b1d3 (additive; SQLite rebuild keeps CHECKs and child rows; guarded downgrade) | ✓ | ✓ SQLite + MySQL 8.0.46 | — | — |
+| Guest scan → session (hashed secret, 8 h, cookie HttpOnly/Lax) → menu "You're ordering from Table X" | ✓ | ✓ | ✓ headless Chrome at 390 px | real phone cameras |
+| Server-side cart, review with tax estimate, order via shared `checkout()`, no duplicates on resubmit | ✓ | ✓ | ✓ headless Chrome | — |
+| Staff queue "QR order", kitchen "QR" badge, normal status flow | ✓ | ✓ | — | — |
+| Live bill: discounts, partial/full payment, refunds, status; auto-refresh + reconnect | ✓ | ✓ | ✓ headless Chrome | — |
+| Finalized bill PDF from snapshots (old prices kept), per-session authorization | ✓ | ✓ | — | legal fields (D-LEGAL-02) |
+| Isolation: other guest/session/table/staff pages unreachable; CSRF; rate limits | ✓ | ✓ | — | — |
+| Shared session by member link (setting, off by default) | ✓ | ✓ | — | owner decision D-QR-03 |
+| LAN over plain HTTP for guests, staff stays HTTPS | ✓ | ✓ real listener on this PC's LAN address | — | D-QR-01; real router |
+| Works with no internet (HQ/Gemini down) | ✓ | ✓ | — | on-site drill |
+| Online payment by guests | — | — | — | not built: no payment provider (D-QR-04) |
+| Menu item images / item customisation | — | — | — | not in the data model; not built |

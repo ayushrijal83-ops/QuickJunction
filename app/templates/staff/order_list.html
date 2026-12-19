@@ -76,7 +76,7 @@
               {# Username only -- staff need to identify the customer, not to
                  read their email address. #}
               {# Staff-entered orders (M3) are owned by the staff account. #}
-              <td>{% if order.customer.role.value == "customer" %}{{ order.customer.username }}{% else %}<span class="text-secondary">Walk-in &middot; {{ order.customer.username }}</span>{% endif %}</td>
+              <td>{% if order.customer is none %}<span class="badge text-bg-info"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>QR order</span>{% elif order.customer.role.value == "customer" %}{{ order.customer.username }}{% else %}<span class="text-secondary">Walk-in &middot; {{ order.customer.username }}</span>{% endif %}</td>
               <td class="text-secondary">{{ order.created_at.strftime("%d %b %Y, %H:%M") }}</td>
               <td>{{ order.source.value.replace("_", "-") | capitalize }}{% if order.table %} &middot; {{ order.table.name }}{% endif %}</td>
               <td>{% with status = order.status %}{% include "partials/_status_badge.html" %}{% endwith %}</td>

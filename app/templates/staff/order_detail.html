@@ -224,7 +224,7 @@
         <h2 class="qj-eyebrow mb-3">Order details</h2>
         <dl class="row mb-0 small">
           <dt class="col-5 fw-normal text-secondary">Customer</dt>
-          <dd class="col-7">{{ order.customer.username }}</dd>
+          <dd class="col-7">{% if order.customer is none %}<span class="badge text-bg-info">QR order</span> guest at the table{% else %}{{ order.customer.username }}{% endif %}</dd>
           <dt class="col-5 fw-normal text-secondary">Placed</dt>
           <dd class="col-7">{{ order.created_at.strftime("%d %b %Y, %H:%M") }}</dd>
           <dt class="col-5 fw-normal text-secondary">Type</dt>

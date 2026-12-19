@@ -146,3 +146,50 @@ def test_a_crlf_in_the_path_cannot_inject_a_header(tmp_path):
         lambda status, headers: seen.update(headers))
     assert "\r" not in seen["Location"] and "\n" not in seen["Location"]
     assert seen["Location"].startswith("https://till/x%0D%0ASet-Cookie")
+
+
+def test_the_http_listener_serves_guest_qr_pages_and_redirects_staff_pages(tmp_path):
+    """QR guests' phones do not trust the restaurant CA (D-QR-01), so the
+    plain-HTTP listener hands /t/... and the assets those pages load to the
+    app -- and nothing else."""
+    ca, _, _ = tavora_lan.ensure_certificates(tmp_path, ["till"], [])
+    reached = []
+
+    def guest_app(environ, start_response):
+        reached.append(environ["PATH_INFO"])
+        start_response("200 OK", [])
+        return [b"app"]
+
+    app = tavora_lan.device_setup_app(ca, 443, guest_app)
+    statuses = {}
+    for path in ("/t/abc", "/t/menu", "/static/css/app.css", "/branding/logo",
+                 "/staff/orders", "/admin/tables/qr", "/login", "/tx", "/t"):
+        app({"PATH_INFO": path, "HTTP_HOST": "till"}, lambda status, headers, p=path: statuses.__setitem__(p, status))
+    assert reached == ["/t/abc", "/t/menu", "/static/css/app.css", "/branding/logo"]
+    for path in ("/staff/orders", "/admin/tables/qr", "/login", "/tx", "/t"):
+        assert statuses[path].startswith("301"), path
+
+
+def test_a_guest_orders_over_plain_http_on_the_lan_address(app, tmp_path):
+    """The whole QR flow through the real HTTP listener on this machine's
+    LAN address: scan, cookie, menu."""
+    from app.extensions import db
+    from app.models.restaurant_profile import RestaurantProfile
+    from app.services.tables import create_table
+    import http.cookiejar
+
+    db.create_all()
+    table = create_table("L1", 2)
+    db.session.add(RestaurantProfile(id=1, name="LAN Test", qr_ordering_enabled=True))
+    db.session.commit()
+    address = (tavora_lan.lan_addresses() or ["127.0.0.1"])[0]
+    https_port, http_port = _free_port(), _free_port()
+    servers = tavora_lan.start_lan_servers(app.wsgi_app, tmp_path, bind=address, https_port=https_port,
+                                           http_port=http_port, threads=2)
+    try:
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        page = opener.open(f"http://{address}:{http_port}/t/{table.qr_token}", timeout=10)
+        assert page.status == 200 and page.url.endswith("/t/menu")
+        assert "You're ordering from Table L1." in page.read().decode()
+    finally:
+        servers.stop()

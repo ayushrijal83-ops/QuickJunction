@@ -22,8 +22,8 @@ No decision was answered on the owner's behalf. What changed:
   as a **server-console wizard** (`flask first-run`, started by the
   installer), not a web page, so Admin/Owner creation stays CLI-only as
   designed. Confirm or ask for a web wizard.
-- **New: Group 4 — legal and operations** (below): D-LEGAL-01..04 and
-  D-OPS-01..02. **D-LEGAL-01 may be a second pilot blocker.**
+- **New: Group 4 — legal and operations** (below): D-LEGAL-01..04,
+  D-OPS-01..02 and, with QR table ordering, D-QR-01..04. **D-LEGAL-01 may be a second pilot blocker.**
 
 ## How to use this
 
@@ -35,7 +35,7 @@ is not the same as how interesting they are:
 | **1 — Blocks the pilot** | 1 | A restaurant could trade on a receipt that is missing a legally required field. |
 | **2 — Confirms what is already built** | 6 | Working code stays formally unapproved; a later change becomes a rewrite rather than a tweak. |
 | **3 — New scope, nothing is blocked** | 20 | Those features stay absent. The application works without them. **D-INV-02** is the exception to "nothing is blocked": leaving it unanswered risks a failed SQLite→MySQL upgrade rather than a missing feature. |
-| **4 — Legal and operations (added 2026-12-19)** | 6 | **D-LEGAL-01** may block the pilot: if IRD enlistment is required, TAVORA's bill cannot be used as a tax invoice until it is. The others shape receipts, retention and the installer. |
+| **4 — Legal and operations (added 2026-12-19)** | 10 | **D-LEGAL-01** may block the pilot: if IRD enlistment is required, TAVORA's bill cannot be used as a tax invoice until it is. The others shape receipts, retention and the installer. |
 
 Group 1 is the only one with a deadline. **Groups 2 and 3 do not block a
 pilot** — the application is complete and self-consistent without them.
@@ -688,6 +688,35 @@ device installs the restaurant's CA certificate once. Alternative: plain
 HTTP on the LAN (no device setup, but passwords cross the Wi-Fi in clear).
 **Recommendation:** confirm the local CA.
 
+## D-QR-01 — Guest QR pages over plain HTTP on the restaurant Wi-Fi
+
+**Built (2026-12-19):** guests' phones do not have the restaurant's CA
+installed (D-OPS-02), so `/t/...` is served over HTTP on port 80 of the LAN;
+staff pages stay HTTPS. Exposure: someone on the same Wi-Fi with capture tools
+could read a guest's order traffic or copy their session cookie (that guest's
+orders and bill only). **Choices:** accept on a WPA2/WPA3 guest Wi-Fi
+(recommended for the pilot); or buy a domain and keep a publicly trusted
+certificate renewed (needs internet for renewal and local DNS); or require
+guests to install the CA (unrealistic).
+
+## D-QR-02 — Do QR orders need staff confirmation?
+
+**Built:** QR orders arrive as *New* on the kitchen board, like every other
+order, and the kitchen confirms them (no setting). **Choice:** keep, or add
+an "enter the kitchen as Confirmed" option.
+
+## D-QR-03 — Separate or shared bills per table
+
+**Built:** separate by default; the owner can allow a guest to share their
+session (and bill) by link. Confirm the default.
+
+## D-QR-04 — Guest session lifetime and online payment
+
+**Built:** sessions last 8 hours; guests pay staff (no online payment exists
+in TAVORA, so none was invented). Confirm 8 hours; decide whether online
+payment (eSewa, Khalti, cards) is ever wanted: that is new scope with a
+payment provider and its own security review.
+
 ---
 
 # Summary
@@ -727,6 +756,10 @@ HTTP on the LAN (no device setup, but passwords cross the Wi-Fi in clear).
 | D-LEGAL-04 | numbering | confirm order id as bill number, or specify |
 | D-OPS-01 | installer size/licence | keep winget for the pilot |
 | D-OPS-02 | device setup | confirm local CA |
+| D-QR-01 | guest privacy on Wi-Fi | accept HTTP on a password-protected Wi-Fi for the pilot |
+| D-QR-02 | kitchen flow | keep kitchen confirmation |
+| D-QR-03 | bills per table | keep separate by default |
+| D-QR-04 | session length, payments | 8 h; no online payment in the pilot |
 
 **If you answer only one thing, answer D-POS-02.** Everything else can
 follow the pilot; a receipt cannot.

@@ -89,6 +89,8 @@ class Order(db.Model):
         # app/models/payment_ledger.py and app/services/payment_ledger.py).
         sa.CheckConstraint("amount_settled >= 0", name="ck_orders_amount_settled_nonnegative"),
         sa.CheckConstraint("amount_settled <= total", name="ck_orders_amount_settled_within_total"),
+        # QR ordering: an order belongs to an account or to a guest table session.
+        sa.CheckConstraint("user_id IS NOT NULL OR table_session_id IS NOT NULL", name="ck_orders_owner"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -97,9 +99,19 @@ class Order(db.Model):
     # must never be silently orphaned or deleted as a side effect of
     # something happening to the account. There is no user-delete route in
     # this codebase, so this is a documented invariant, not yet exercised.
-    user_id: Mapped[int] = mapped_column(
-        sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    # NULL only for a QR guest order, which belongs to its table session
+    # instead (ck_orders_owner).
+    user_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
+    # QR ordering: the guest session that placed it. RESTRICT: a financial
+    # record keeps its origin; sessions expire but are never deleted.
+    table_session_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("table_sessions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    # The one-time token of the QR order form: a resubmission (double tap,
+    # retry after the Wi-Fi dropped) finds the order it already created.
+    client_token: Mapped[str | None] = mapped_column(sa.String(64), unique=True, nullable=True)
 
     status: Mapped[OrderStatus] = mapped_column(
         enum_column(OrderStatus, 16, name="ck_orders_status"),
@@ -210,7 +222,7 @@ class Order(db.Model):
     # Read-only convenience for the staff queue, which shows *whose* order
     # each row is. Deliberately exposes the account, not a copy of any
     # personal detail -- the template renders username only.
-    customer: Mapped["User"] = relationship(foreign_keys=[user_id])  # noqa: F821
+    customer: Mapped["User | None"] = relationship(foreign_keys=[user_id])  # noqa: F821
     table: Mapped["RestaurantTable | None"] = relationship()  # noqa: F821
     payment: Mapped["Payment | None"] = relationship(back_populates="order", uselist=False)  # noqa: F821
     ledger_entries: Mapped[list["PaymentLedgerEntry"]] = relationship(  # noqa: F821

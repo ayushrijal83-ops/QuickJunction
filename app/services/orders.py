@@ -123,6 +123,21 @@ def _lock_table_for_seating(table_id: int) -> None:
         raise CheckoutError({"table_id": [f"Table {name} is not free to seat right now. Choose another table."]})
 
 
+def _lock_table_for_guest(table_id: int) -> None:
+    """The QR counterpart of ``_lock_table_for_seating``: a guest orders at
+    the table they are sitting at, so an OCCUPIED table is fine (their own
+    party, or another guest ordering separately); a free one becomes
+    OCCUPIED in ``checkout``. Reserved, cleaning and out-of-service tables,
+    and a deactivated QR code, are refused: those need a member of staff."""
+    table = db.session.execute(
+        sa.select(RestaurantTable).where(RestaurantTable.id == table_id).with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if table.status not in (TableStatus.AVAILABLE, TableStatus.OCCUPIED) or not table.qr_active:
+        db.session.rollback()
+        raise CheckoutError({"table_id": ["This table is not taking orders right now. Please ask our staff."]})
+
+
 # What a customer may order through the customer checkout (M2). DINE_IN is
 # excluded because it seats a party at a table and marks it OCCUPIED -- floor
 # state that only staff manage. DELIVERY is out of the pilot (O10).
@@ -179,12 +194,15 @@ def _authorize_order_owner(user_id: int) -> None:
 
 
 def checkout(
-    user_id: int,
+    user_id: int | None,
     cart: dict[str, int],
     source: OrderSource | str = OrderSource.ONLINE,
     table_id: int | None = None,
     *,
     audit=None,
+    table_session=None,
+    notes=None,
+    client_token: str | None = None,
 ) -> Order:
     """Validate ``cart`` against the live menu and create an ``Order`` with
     its ``OrderItem`` rows in a single transaction.
@@ -199,11 +217,19 @@ def checkout(
     staff-side primitive. Customer-facing callers use
     ``checkout_as_customer``. ``audit(order)`` adds the ORDER_CREATED row in
     the same transaction as the order.
+
+    QR ordering: ``table_session`` (with ``user_id=None``) places the order
+    for a guest session at that session's own table; only
+    ``app/services/table_qr.py`` passes it, after resolving the session from
+    its secret. Everything else -- prices, stock, tax, audit -- is unchanged.
     """
     # AUTH-009 (O3.1 gap: the shared core checked no role). A customer orders
     # for itself; any other account must hold orders.manage. An unknown or
     # inactive account is refused before the cart is even read.
-    _authorize_order_owner(user_id)
+    if table_session is None:
+        _authorize_order_owner(user_id)
+    elif user_id is not None or table_id != table_session.table_id:
+        raise CheckoutError({"table_id": ["A table order is placed for its own table only."]})
     if not cart:
         raise CheckoutError({"cart": ["Your cart is empty."]})
 
@@ -233,7 +259,10 @@ def checkout(
     # Re-validated here, not only in the route: the channel rule is a
     # business rule, and callers other than the checkout route exist.
     source, table_id = resolve_order_channel(source, table_id)
-    if table_id is not None:
+    clean_notes = _clean_note(notes, limit=500, field="notes") if notes else None
+    if table_session is not None:
+        _lock_table_for_guest(table_id)
+    elif table_id is not None:
         _lock_table_for_seating(table_id)  # held until the commit below
     # Read before the order is built: a query here would autoflush a
     # half-priced order row and trip ck_orders_total_formula.
@@ -244,6 +273,9 @@ def checkout(
         status=OrderStatus.PENDING,
         source=source,
         table_id=table_id,
+        table_session_id=None if table_session is None else table_session.id,
+        client_token=client_token,
+        notes=clean_notes,
         subtotal=Decimal("0.00"),
         total=Decimal("0.00"),
     )

@@ -39,6 +39,25 @@ from config import BaseConfig, database_uses_root, get_config
 __all__ = ["create_app"]
 
 
+from flask import request as _request  # noqa: E402
+from flask.sessions import SecureCookieSessionInterface  # noqa: E402
+
+
+class _GuestAwareSessionInterface(SecureCookieSessionInterface):
+    """The session cookie stays Secure everywhere except on QR guest pages
+    (``/t/...``) served over plain HTTP on the restaurant LAN (decision
+    D-QR-01), where a Secure cookie would be dropped and with it every flash
+    message. A guest's session holds no account (guests never sign in), and
+    the HTTP listener serves no staff page, so no authenticated cookie is
+    ever sent without Secure."""
+
+    def get_cookie_secure(self, app) -> bool:
+        secure = super().get_cookie_secure(app)
+        if secure and _request and _request.path.startswith("/t/") and not _request.is_secure:
+            return False
+        return secure
+
+
 def create_app(config_name: str | None = None) -> Flask:
     """Build a configured Flask application.
 
@@ -49,6 +68,7 @@ def create_app(config_name: str | None = None) -> Flask:
     config_class: type[BaseConfig] = get_config(config_name)
 
     app = Flask(__name__, instance_relative_config=True)
+    app.session_interface = _GuestAwareSessionInterface()
     app.config.from_object(config_class)
     config_class.validate()
 

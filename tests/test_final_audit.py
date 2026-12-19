@@ -24,6 +24,12 @@ PUBLIC_ENDPOINTS = {
     # fixed file, read-only, with no path taken from the caller and no
     # information in it that is not already on the public home page.
     "branding.logo",
+    # QR table ordering (2026-12-19): guests have no account. Each page finds
+    # the guest's session from the table-session cookie alone and shows
+    # nothing without one (tests/test_qr_ordering.py covers every refusal),
+    # so to an anonymous caller these answer "scan your table's QR code".
+    "table_order.scan", "table_order.join", "table_order.menu", "table_order.cart",
+    "table_order.review", "table_order.place", "table_order.bill", "table_order.bill_pdf",
     # PRODUCTION_READINESS D7: the readiness probe is *not* public -- it is
     # gated on a shared token (`READINESS_TOKEN`) because an orchestrator
     # has no session. It appears in this allow-list because it answers

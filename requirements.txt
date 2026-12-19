@@ -28,6 +28,19 @@ cheroot==11.1.2
 jaraco.functools==4.6.0
 more-itertools==11.1.0
 
+# QR table ordering (app/services/table_qr.py): table QR codes (segno, pure
+# Python, no dependencies) and the printable QR cards and guest bills as PDF
+# (fpdf2, pure Python; its three dependencies pinned with it). Generated on
+# the restaurant server: no QR or PDF web service, works with no internet.
+segno==1.6.6
+fpdf2==2.8.9
+# Pillow 13.0.0 fixes GHSA-78g4-xqwv-q3g8, CVE-2026-128066, CVE-2026-128067 and needs
+# Python 3.11+ (CI and the installer runtime); a 3.10 dev venv keeps 12.3.0.
+Pillow==13.0.0; python_version >= "3.11"
+Pillow==12.3.0; python_version < "3.11"
+fonttools==4.65.0
+defusedxml==0.7.1
+
 # Redis client (S1): shared rate-limit counters, so every worker enforces the
 # same limits (app/utils/ratelimit.py). Imported only when REDIS_URL is set;
 # without it the limiter counts in each process's memory, so development and

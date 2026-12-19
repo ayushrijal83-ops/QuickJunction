@@ -66,7 +66,7 @@
               <span class="qj-kot__age"><i class="bi bi-clock" aria-hidden="true"></i>{{ age }} min{% if urgency %} &middot; {{ urgency }}{% endif %}</span>
             </div>
             <div class="small text-secondary mt-1">
-              <i class="bi bi-{{ 'grid-3x3-gap' if order.table else 'bag' }} me-1" aria-hidden="true"></i>{{ order.source.value.replace("_", "-") | capitalize }}{% if order.table %} &middot; <strong class="text-body">{{ order.table.name }}</strong>{% endif %}
+              <i class="bi bi-{{ 'grid-3x3-gap' if order.table else 'bag' }} me-1" aria-hidden="true"></i>{{ order.source.value.replace("_", "-") | capitalize }}{% if order.table %} &middot; <strong class="text-body">{{ order.table.name }}</strong>{% endif %}{% if order.table_session_id %} &middot; <span class="badge text-bg-info">QR</span>{% endif %}
               {% if order.preparing_at and status.value == "preparing" %} &middot; cooking {{ minutes(now - order.preparing_at) }} min{% endif %}
               {% if order.ready_at and status.value == "ready" %} &middot; ready {{ minutes(now - order.ready_at) }} min{% endif %}
             </div>

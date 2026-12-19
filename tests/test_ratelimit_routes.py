@@ -99,6 +99,8 @@ def test_every_route_policy_matches_the_approved_table():
     assert {name: (l.limit, l.window_seconds) for name, l in POLICIES.items()} == {
         "login": (5, 900), "password_change": (5, 900), "registration": (10, 3600),
         "account_setup": (10, 900), "checkout": (8, 300), "reservation": (10, 300), "ai_explanation": (4, 60),
+        # QR table ordering (2026-12-19): scans per IP (token probing), orders per guest session.
+        "qr_scan": (30, 300), "qr_order": (8, 300),
     }
     assert BaseConfig.RATE_LIMITS == {name: (l.limit, l.window_seconds) for name, l in POLICIES.items()}
     assert isinstance(login_limiter, FailureRateLimiter) and isinstance(password_change_limiter, FailureRateLimiter)

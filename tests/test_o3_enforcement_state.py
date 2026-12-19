@@ -15,7 +15,7 @@ here and say so.
 
 The boundary today, and what each half means:
 
-* **Route level is ON (AUTH-008).** Every one of the 74 workforce routes is
+* **Route level is ON (AUTH-008).** Every one of the 83 workforce routes is
   gated by `permission_required`, which authorizes from the resolved
   membership context. `require_role` survives only as `customer_required`
   on customer routes, which the shadow evaluator does not map, so shadow

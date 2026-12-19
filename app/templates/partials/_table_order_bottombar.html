@@ -1,0 +1,7 @@
+{% if table %}
+<nav class="qj-bottombar d-sm-none" aria-label="Table ordering">
+  <a class="qj-bottombar__item" href="{{ url_for('table_order.menu') }}"{% if request.endpoint == 'table_order.menu' %} aria-current="page"{% endif %}><i class="bi bi-book" aria-hidden="true"></i><span>Menu</span></a>
+  <a class="qj-bottombar__item" href="{{ url_for('table_order.review') }}"{% if request.endpoint == 'table_order.review' %} aria-current="page"{% endif %}><i class="bi bi-bag" aria-hidden="true"></i><span>My order</span></a>
+  <a class="qj-bottombar__item" href="{{ url_for('table_order.bill') }}"{% if request.endpoint == 'table_order.bill' %} aria-current="page"{% endif %}><i class="bi bi-receipt" aria-hidden="true"></i><span>My bill</span></a>
+</nav>
+{% endif %}

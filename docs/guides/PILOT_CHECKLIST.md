@@ -52,6 +52,15 @@ reason to delay, not to improvise.
 - [ ] Every till, phone, tablet and kitchen screen: CA installed, home-screen icon, signed in.
 - [ ] `HARDWARE.md` physical checklist completed and recorded.
 
+## 4b. QR table ordering (if the owner switches it on)
+
+- [ ] `TAVORA_QR_BASE_URL` set to the server's fixed address (or `.local` name tested on the restaurant's phones) before printing.
+- [ ] Every table card printed from **Print all (PDF)**; each scanned with one Android and one iPhone camera on the guest Wi-Fi.
+- [ ] Guest Wi-Fi is password-protected (D-QR-01).
+- [ ] A test guest orders, the kitchen sees *New* with the QR badge, staff take payment, the guest's bill shows Paid, the PDF downloads.
+- [ ] Two phones at one table: each sees only its own bill.
+- [ ] Regenerate one table's code: the old card says "isn't working".
+
 ## 5. Network and outage drill (do it before opening, with staff watching)
 
 - [ ] Normal: order from a phone appears on the kitchen screen; payment on a till; receipt prints.

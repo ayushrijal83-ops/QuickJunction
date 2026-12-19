@@ -32,11 +32,13 @@ from app.routes.reports import reports_bp
 from app.routes.reservations import reservations_bp
 from app.routes.staff_menu import staff_menu_bp
 from app.routes.staff_orders import staff_orders_bp
+from app.routes.table_order import table_order_bp
 from app.routes.tables import tables_bp
 
 
 def register_blueprints(app: Flask) -> None:
     app.register_blueprint(health_bp)
+    app.register_blueprint(table_order_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(account_bp)

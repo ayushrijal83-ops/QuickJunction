@@ -8,6 +8,8 @@ here ever touches an order: freeing a table leaves every historical order's
 
 from __future__ import annotations
 
+import secrets
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -44,6 +46,11 @@ class TableError(ValidationError):
     pass
 
 
+def new_qr_token() -> str:
+    """A table's QR token: 192 random bits, URL-safe (app/services/table_qr.py)."""
+    return secrets.token_urlsafe(24)
+
+
 def _validated(name: str | None, capacity) -> tuple[str, int]:
     errors: dict[str, list[str]] = {}
     name = (name or "").strip()
@@ -72,6 +79,7 @@ def create_table(name: str | None, capacity, *, actor: User | None = None, audit
     # AUTH-009: the service authorizes its actor itself (route bypass resistance).
     authorize_actor(actor, Permission.TABLES_MANAGE)
     name, capacity = _validated(name, capacity)
+    # Every new table gets its QR code at once (the column's default); renaming keeps it.
     table = RestaurantTable(name=name, capacity=capacity, status=TableStatus.AVAILABLE)
     db.session.add(table)
     _commit_or_duplicate(name, audit, table)

@@ -5,9 +5,11 @@ TAVORA directly over the restaurant's own network:
 
 * ``https://<server>:<TAVORA_HTTPS_PORT>`` (default 443): the application,
   over TLS, so passwords never cross the Wi-Fi in clear.
-* ``http://<server>:<TAVORA_LAN_HTTP_PORT>`` (default 80): serves only the
-  device-setup page and the restaurant's certificate authority (CA) file.
-  Every other path redirects to HTTPS.
+* ``http://<server>:<TAVORA_LAN_HTTP_PORT>`` (default 80): the device-setup
+  page, the restaurant's certificate authority (CA) file, and the QR table
+  ordering pages for guests (``/t/...`` plus the static files and logo they
+  use) -- guests' phones do not trust the restaurant's CA (decision D-QR-01).
+  Every other path, including every staff and admin page, redirects to HTTPS.
 
 The CA is created on this server, once, and never leaves it except as its
 public certificate. Each device installs that certificate once; after that
@@ -150,11 +152,19 @@ def strip_forwarded_headers(wsgi_app):
     return app
 
 
-def device_setup_app(ca_path: Path, https_port: int):
-    """The plain-HTTP listener: the CA certificate, a short setup page, and
-    a redirect to HTTPS for everything else. Serves nothing secret."""
+# What the plain-HTTP listener hands to the application: the guest QR pages and
+# the assets they load. Nothing a staff account uses is on this list.
+GUEST_HTTP_PREFIXES = ("/t/", "/static/", "/branding/logo")
+
+
+def device_setup_app(ca_path: Path, https_port: int, guest_app=None):
+    """The plain-HTTP listener: the CA certificate, a short setup page, the
+    QR guest pages (when ``guest_app`` is given) and a redirect to HTTPS for
+    everything else. Serves nothing secret."""
     def app(environ, start_response):
         path = environ.get("PATH_INFO", "/")
+        if guest_app is not None and path.startswith(GUEST_HTTP_PREFIXES):
+            return guest_app(environ, start_response)
         host = (environ.get("HTTP_HOST") or environ.get("SERVER_NAME", "")).split(":")[0]
         https = f"https://{host}" + ("" if https_port == 443 else f":{https_port}")
         if path == "/" + CA_FILE:
@@ -210,7 +220,9 @@ def start_lan_servers(wsgi_app, tls_dir: Path, *, bind: str = "0.0.0.0", https_p
     https.ssl_adapter = BuiltinSSLAdapter(str(cert_path), str(key_path))
     servers = [https]
     if http_port:
-        servers.append(wsgi.Server((bind, http_port), device_setup_app(ca_path, https_port), numthreads=2))
+        servers.append(wsgi.Server((bind, http_port),
+                                   device_setup_app(ca_path, https_port, strip_forwarded_headers(wsgi_app)),
+                                   numthreads=max(2, threads // 2)))
     for server in servers:
         server.prepare()  # binds now, so a port already in use fails loudly here
         threading.Thread(target=server.serve, daemon=True, name=f"lan-{server.bind_addr[1]}").start()

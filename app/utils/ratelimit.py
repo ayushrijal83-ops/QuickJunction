@@ -450,11 +450,15 @@ account_setup_limiter = RequestRateLimiter("account_setup", *_policy("account_se
 checkout_limiter = RequestRateLimiter("checkout", *_policy("checkout"), backend=_default_backend)
 reservation_limiter = RequestRateLimiter("reservation", *_policy("reservation"), backend=_default_backend)
 ai_explanation_limiter = RequestRateLimiter("ai_explanation", *_policy("ai_explanation"), backend=_default_backend)
+# QR table ordering: scans keyed by client IP, orders by guest session id.
+qr_scan_limiter = RequestRateLimiter("qr_scan", *_policy("qr_scan"), backend=_default_backend)
+qr_order_limiter = RequestRateLimiter("qr_order", *_policy("qr_order"), backend=_default_backend)
 
 POLICIES: dict[str, _WindowLimiter] = {
     limiter.name: limiter
     for limiter in (login_limiter, password_change_limiter, registration_limiter, account_setup_limiter,
-                    checkout_limiter, reservation_limiter, ai_explanation_limiter)
+                    checkout_limiter, reservation_limiter, ai_explanation_limiter,
+                    qr_scan_limiter, qr_order_limiter)
 }
 
 

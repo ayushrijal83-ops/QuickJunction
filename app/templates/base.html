@@ -228,6 +228,10 @@
   <div class="container qj-container">
 {% else %}
 {# ====================== Restaurant shell (guest / customer) ====================== #}
+{# QR table guests (/t/...) get a slim header and their own bottom bar: no
+   account, cart or sign-in links, which belong to the web customer flow. #}
+{% set table_mode = (request.endpoint or "").startswith("table_order.") %}
+{% if table_mode %}{% include "partials/_table_order_header.html" %}{% else %}
 {# Mobile-first: brand, language and cart stay in the bar at every width;
    only the page links and account controls collapse below lg. #}
 <header class="qj-topnav navbar navbar-expand-lg">
@@ -294,6 +298,7 @@
     </nav>
   </div>
 </header>
+{% endif %}
 
 <main id="main" class="qj-main" tabindex="-1">
   {% block hero %}{% endblock %}
@@ -326,6 +331,7 @@
           {% if restaurant.email %}<li><i class="bi bi-envelope me-1" aria-hidden="true"></i>{{ restaurant.email }}</li>{% endif %}
         </ul>
       </div>
+      {% if not table_mode %}
       <div class="col-6 col-md-3">
         <div class="qj-eyebrow text-white-50 mb-2">Visit</div>
         <ul class="list-unstyled mb-0 d-grid gap-1">
@@ -334,6 +340,7 @@
           <li><a href="{{ url_for('cart.index') }}">Cart</a></li>
         </ul>
       </div>
+      {% endif %}
       <div class="col-6 col-md-4 small">
         <div class="qj-eyebrow text-white-50 mb-2">Good to know</div>
         <p class="mb-0">Recommendations are computed locally. AI explanations are advisory only.</p>
@@ -348,12 +355,14 @@
 
 {# Phone quick actions (below 576px, customer shell only). Fixed to the
    bottom inside the safe area; the page reserves its height (site.css). #}
+{% if table_mode %}{% include "partials/_table_order_bottombar.html" %}{% else %}
 <nav class="qj-bottombar d-sm-none" aria-label="Quick actions">
   {{ bar_link(url_for('menu.index'), "Menu", "book", "menu.") }}
   {% call bar_link(url_for('cart.index'), "Cart", "bag", "cart.") %}{% if cart_count %}<span class="qj-count">{{ cart_count }}<span class="visually-hidden"> items</span></span>{% endif %}{% endcall %}
   {{ bar_link(url_for('reservations.new') if role == "customer" else url_for('auth.login'), "Book", "calendar-event", "reservations.") }}
   {{ bar_link(url_for('account.index') if current_user else url_for('auth.login'), "Account" if current_user else "Sign in", "person", "account.") }}
 </nav>
+{% endif %}
 {% endif %}
 
 {# Flash messages as toasts. Rendered server-side so they are readable

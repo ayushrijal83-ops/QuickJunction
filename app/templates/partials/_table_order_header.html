@@ -1,0 +1,13 @@
+{# Slim header for QR table guests: no account, cart or sign-in links. #}
+<header class="qj-topnav navbar">
+  <div class="container">
+    <nav class="qj-topnav__bar" aria-label="Table ordering">
+      <span class="navbar-brand fw-semibold">{{ restaurant.name }}</span>
+      {% if table %}
+      <div class="qj-topnav__quick">
+        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('table_order.bill') }}"><i class="bi bi-receipt me-1" aria-hidden="true"></i>My bill</a>
+      </div>
+      {% endif %}
+    </nav>
+  </div>
+</header>

@@ -97,9 +97,9 @@ logger = logging.getLogger(__name__)
 
 P = Permission
 
-# The permission each workforce route would enforce -- the 74 (method, rule)
-# pairs (the count read 54 until 2026-11-22; the map grew and the comment
-# did not, which is why tests/test_o3_enforcement_state.py now pins it)
+# The permission each workforce route would enforce -- the 83 (method, rule)
+# pairs (54 until 2026-11-22, 74 until the QR table-ordering routes on
+# 2026-12-19; tests/test_o3_enforcement_state.py pins this count)
 # pairs gated by require_role(STAFF, ADMIN) or require_role(ADMIN), keyed the
 # way Flask reports them at request time ("METHOD /rule").
 #
@@ -130,6 +130,17 @@ ROUTE_PERMISSIONS: Mapping[str, Permission] = MappingProxyType({
     "POST /admin/tables/new": P.TABLES_MANAGE,
     "GET /admin/tables/<int:table_id>/edit": P.TABLES_MANAGE,
     "POST /admin/tables/<int:table_id>/edit": P.TABLES_MANAGE,
+    # QR table ordering (2026-12-19): a table's QR codes are table management;
+    # whether guests may order at all is an operating setting.
+    "GET /admin/tables/qr": P.TABLES_MANAGE,
+    "GET /admin/tables/qr.pdf": P.TABLES_MANAGE,
+    "POST /admin/tables/qr/generate": P.TABLES_MANAGE,
+    "POST /admin/tables/qr/settings": P.SETTINGS_PRICING_MANAGE,
+    "GET /admin/tables/<int:table_id>/qr": P.TABLES_MANAGE,
+    "GET /admin/tables/<int:table_id>/qr.png": P.TABLES_MANAGE,
+    "GET /admin/tables/<int:table_id>/qr.pdf": P.TABLES_MANAGE,
+    "POST /admin/tables/<int:table_id>/qr/regenerate": P.TABLES_MANAGE,
+    "POST /admin/tables/<int:table_id>/qr/active": P.TABLES_MANAGE,
     "GET /staff/reservations": P.RESERVATIONS_MANAGE,
     "POST /staff/reservations/<int:reservation_id>/status": P.RESERVATIONS_MANAGE,
     "GET /staff/menu": P.MENU_VIEW,

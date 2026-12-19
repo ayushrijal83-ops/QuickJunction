@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Table QR codes &mdash; TAVORA Staff{% endblock %}
+{% block ops_context %}Table QR codes{% endblock %}
+{% block content %}
+<div class="qj-page-header">
+  <div>
+    <div class="qj-eyebrow">Floor</div>
+    <h1>Table QR codes</h1>
+    <p class="text-secondary mb-0">Guests scan these to see the menu, order and view their own bill.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-primary" href="{{ url_for('tables.qr_pdf_all') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>Print all (PDF)</a>
+    <form method="post" action="{{ url_for('tables.qr_generate') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-primary" type="submit">Create missing codes</button>
+    </form>
+  </div>
+</div>
+
+<div class="qj-panel p-3 mb-3">
+  <p class="mb-1">QR codes point to <code>{{ base_url }}</code>.</p>
+  {% if "localhost" in base_url or "127.0.0.1" in base_url %}
+    <p class="text-danger mb-0">This address only works on the server itself. Set <code>TAVORA_QR_BASE_URL</code> in <code>.env</code> before printing.</p>
+  {% else %}
+    <p class="small text-secondary mb-0">Phones must be on the restaurant Wi-Fi. If this address changes (new PC name, new fixed IP), reprint every code. Set it with <code>TAVORA_QR_BASE_URL</code> in <code>.env</code>.</p>
+  {% endif %}
+</div>
+
+{% if can("settings.pricing.manage") %}
+<form class="qj-panel p-3 mb-3" method="post" action="{{ url_for('tables.qr_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h2 class="h6">Guest ordering settings</h2>
+  {% for flag, label in [("qr_ordering_enabled", "Guests can order by scanning a table QR code"),
+                         ("qr_bill_enabled", "Guests can see their bill amounts and payments"),
+                         ("qr_pdf_enabled", "Guests can download their completed bill as a PDF"),
+                         ("qr_shared_sessions", "Guests can share one bill with others at their table")] %}
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="{{ flag }}" name="{{ flag }}" value="1"{% if settings[flag] %} checked{% endif %}>
+      <label class="form-check-label" for="{{ flag }}">{{ label }}</label>
+    </div>
+  {% endfor %}
+  <p class="small text-secondary mt-2 mb-2">Guest orders appear on the kitchen board as <em>New</em>, like every other order, for the kitchen to confirm.</p>
+  <button class="btn btn-primary btn-sm" type="submit">Save settings</button>
+</form>
+{% elif not settings.qr_ordering_enabled %}
+  <div class="alert alert-warning">Guest ordering is switched off. An owner or admin can switch it on here.</div>
+{% endif %}
+
+<div class="qj-panel p-0 table-responsive">
+<table class="table align-middle mb-0">
+  <thead><tr><th scope="col">Table</th><th scope="col">QR code</th><th scope="col">Last changed</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+  <tbody>
+  {% for table in tables %}
+    <tr>
+      <th scope="row">{{ table.name }}{% if table.status.value == "out_of_service" %} <span class="badge text-bg-secondary">out of service</span>{% endif %}</th>
+      <td>
+        {% if not table.qr_token %}<span class="badge text-bg-warning">none</span>
+        {% elif table.qr_active %}<span class="badge text-bg-success">active</span>
+        {% else %}<span class="badge text-bg-secondary">switched off</span>{% endif %}
+      </td>
+      <td class="small text-secondary">{{ table.qr_updated_at.strftime("%Y-%m-%d %H:%M") if table.qr_updated_at else table.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
+      <td class="text-end">
+        {% if table.qr_token %}
+        <div class="d-flex flex-wrap justify-content-end gap-1">
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('tables.qr_preview', table_id=table.id) }}">View &amp; print</a>
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('tables.qr_png', table_id=table.id, download=1) }}">PNG</a>
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('tables.qr_pdf', table_id=table.id, download=1) }}">PDF</a>
+          <form method="post" action="{{ url_for('tables.qr_set_active', table_id=table.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="active" value="{{ '0' if table.qr_active else '1' }}">
+            <button class="btn btn-sm btn-outline-secondary" type="submit">{{ "Switch off" if table.qr_active else "Switch on" }}</button>
+          </form>
+          <form method="post" action="{{ url_for('tables.qr_regenerate', table_id=table.id) }}"
+                data-confirm="Make a new QR code for {{ table.name }}? Printed copies of the current code will stop working.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-danger" type="submit">New code</button>
+          </form>
+        </div>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="text-secondary">No tables yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -10,6 +10,7 @@ the table does afterwards.
 from __future__ import annotations
 
 import enum
+import secrets
 from datetime import datetime
 
 import sqlalchemy as sa
@@ -49,6 +50,17 @@ class RestaurantTable(db.Model):
         nullable=False,
         server_default=TableStatus.AVAILABLE.value,
     )
+
+    # QR ordering (migration a9c4e2f7b1d3). The token *identifies* the table
+    # in the printed QR code; it grants no access to any order or bill (a
+    # scan only starts a fresh guest session -- app/services/table_qr.py).
+    # Stored in clear because the QR image must be re-drawable; regenerating
+    # replaces it, which is what invalidates the old printout. Renaming the
+    # table leaves it alone.
+    qr_token: Mapped[str | None] = mapped_column(sa.String(64), unique=True, nullable=True,
+                                                 default=lambda: secrets.token_urlsafe(24))  # 192 bits
+    qr_active: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True, server_default=sa.true())
+    qr_updated_at: Mapped[datetime | None] = mapped_column(sa.DateTime, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(sa.DateTime, server_default=sa.func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
