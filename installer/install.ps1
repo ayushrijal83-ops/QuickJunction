@@ -104,9 +104,9 @@ if (-not $Mysql) {
     $Mysql = Find-Mysql 'mysql'
     if (-not $Mysql) { Die 'MySQL did not install. See docs/guides/INSTALLATION.md, "MySQL".' }
 }
-$svc = Get-MysqlService
+$MysqlService = Get-MysqlService
 $NewServer = $false
-if (-not $svc) {
+if (-not $MysqlService) {
     $Mysqld = Find-Mysql 'mysqld'
     $base = Split-Path -Parent (Split-Path -Parent $Mysqld)
     $ini = Join-Path $Data 'mysql\my.ini'
@@ -120,14 +120,14 @@ if (-not $svc) {
     & $Mysqld "--defaults-file=$ini" --initialize-insecure
     if ($LASTEXITCODE -ne 0) { Die 'MySQL initialisation failed.' }
     & $Mysqld --install MySQL80 "--defaults-file=$ini"
-    $svc = Get-MysqlService
-    if (-not $svc) { Die 'Could not register the MySQL service.' }
+    $MysqlService = Get-MysqlService
+    if (-not $MysqlService) { Die 'Could not register the MySQL service.' }
     $NewServer = $true
 }
 try {
-    if ($svc.Status -ne 'Running') { Start-Service $svc.Name -ErrorAction Stop }
-    Set-Service $svc.Name -StartupType Automatic -ErrorAction Stop
-} catch { Die "Could not start the MySQL service '$($svc.Name)'." }
+    if ($MysqlService.Status -ne 'Running') { Start-Service $MysqlService.Name -ErrorAction Stop }
+    Set-Service $MysqlService.Name -StartupType Automatic -ErrorAction Stop
+} catch { Die "Could not start the MySQL service '$($MysqlService.Name)'." }
 
 # A freshly initialised server has an empty root password: replace it now.
 if ($NewServer) {
