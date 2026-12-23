@@ -106,9 +106,11 @@ browser, Redis tests. Installer not rebuilt.
 ## Next steps (in order)
 
 0. Rebuild `TAVORA-Setup.exe` (it predates QR ordering).
-1. Confirm CI is green. The 2026-12-19 run failed only on a stale count guard
-   in `ci.yml` (all 5704 MySQL tests passed); `05e39e0` fails on the same kind
-   of guard. The counts are corrected in the commit after it.
+1. Confirm CI is green. On `510b65f` SQLite, MySQL (5716 passed, all guards)
+   and Redis passed; only the dependency audit failed, on Pillow
+   CVE-2026-137940 (no fixed release; not reachable from TAVORA). It is
+   ignored by ID in `ci.yml` (user-approved): **remove that flag and raise the
+   Pillow pins in `requirements.txt` when Pillow releases a fix.**
 2. **Run the installer on a clean Windows PC/VM** and tick
    `docs/guides/PILOT_CHECKLIST.md` §1. It has been built, never executed.
 3. **Answer D-LEGAL-01 / D-POS-02** (accountant or IRD): possibly blocks the pilot.

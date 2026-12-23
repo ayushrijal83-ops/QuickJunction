@@ -255,7 +255,14 @@ jobs:
         # transitive packages it does not pin (Werkzeug, Jinja2, ...) are
         # audited too -- but the runner's own pip/setuptools are not, since
         # they are tooling rather than something the application ships with.
-        run: pip-audit --progress-spinner off -r requirements.txt
+        #
+        # One exception, 2026-12-23: CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9),
+        # a crash in Pillow's ImageMath integer divide/modulo. No fixed
+        # release exists (every version up to 13.0.0 is affected). Not
+        # reachable here: neither the app nor fpdf2 uses ImageMath; inside
+        # Pillow only the GIF writer does, and nothing here writes GIFs.
+        # REMOVE this flag and raise the Pillow pins once a fix is released.
+        run: pip-audit --progress-spinner off -r requirements.txt --ignore-vuln CVE-2026-137940
       - name: Audit optional AI stack (report-only)
         # requirements-ai.txt is not part of the pilot deployment (the LLM is
         # optional and will be disabled by default in production, Phase 1).
