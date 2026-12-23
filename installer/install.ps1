@@ -227,9 +227,15 @@ if (-not (Get-NetTCPConnection -LocalPort 443 -State Listen -ErrorAction Silentl
 
 # ---------------------------------------------------------------- scheduled backup
 Step 'Scheduling the nightly backup (23:30, task "TAVORA Backup")'
-schtasks /Create /F /TN 'TAVORA Backup' /SC DAILY /ST 23:30 /RU SYSTEM /RL HIGHEST `
-    /TR "`"$Py`" `"$App\scripts\scheduled_backup.py`"" | Out-Null
-if ($LASTEXITCODE -ne 0) { Die 'Could not create the backup task.' }
+# Cmdlets, not schtasks: PowerShell 5.1 mangles the quotes that a path with a space needs.
+# StartWhenAvailable: a PC that was off at 23:30 backs up when it is next on.
+try {
+    Register-ScheduledTask -TaskName 'TAVORA Backup' -Force -ErrorAction Stop `
+        -Action (New-ScheduledTaskAction -Execute "`"$Py`"" -Argument "`"$App\scripts\scheduled_backup.py`"" -WorkingDirectory $App) `
+        -Trigger (New-ScheduledTaskTrigger -Daily -At '23:30') `
+        -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) `
+        -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
+} catch { Die "Could not create the backup task: $_" }
 
 # ---------------------------------------------------------------- first run
 Step 'First-run setup'
