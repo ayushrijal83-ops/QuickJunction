@@ -58,7 +58,15 @@ try {
     Write-Host '===== Making this a PC with no MySQL =====' -ForegroundColor Cyan
     Get-Service | Where-Object Name -match 'mysql' | ForEach-Object {
         Write-Host "removing preinstalled service $($_.Name)"; Stop-Service $_.Name -Force; sc.exe delete $_.Name | Out-Null }
-    if (Test-Path "$env:ProgramFiles\MySQL") { Write-Host 'moving preinstalled MySQL away'; Rename-Item "$env:ProgramFiles\MySQL" 'MySQL-preinstalled' }
+    # Uninstalled properly: winget believes the list of installed programs, not the folder.
+    Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -match 'MySQL' -and $_.PSChildName -match '^\{' } | ForEach-Object {
+            Write-Host "uninstalling preinstalled $($_.DisplayName)"
+            Start-Process msiexec -Wait -ArgumentList "/x $($_.PSChildName) /qn /norestart" }
+    if (Test-Path "$env:ProgramFiles\MySQL") { Rename-Item "$env:ProgramFiles\MySQL" 'MySQL-preinstalled' }
+    # The runner image also has IIS on port 80, which a restaurant PC does not.
+    if (Get-Service W3SVC -ErrorAction SilentlyContinue) { Write-Host 'stopping IIS'; Stop-Service W3SVC -Force; Set-Service W3SVC -StartupType Disabled }
     $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch 'mysql' }) -join ';'
     Get-Command mysql -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "note: another mysql is on PATH: $($_.Source)" }
     Get-NetTCPConnection -State Listen -LocalPort 80, 443, 3306, 5000 -ErrorAction SilentlyContinue |

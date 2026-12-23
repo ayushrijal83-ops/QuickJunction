@@ -95,7 +95,7 @@ if (-not $Mysql) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         Die 'winget is unavailable. Install MySQL Server 8 (docs/guides/INSTALLATION.md, "MySQL"), then run this again.'
     }
-    winget install --id Oracle.MySQL -e --scope machine --accept-package-agreements --accept-source-agreements
+    winget install --id Oracle.MySQL -e --source winget --scope machine --accept-package-agreements --accept-source-agreements
     Refresh-Path
     $Mysql = Find-Mysql 'mysql'
     if (-not $Mysql) { Die 'MySQL did not install. See docs/guides/INSTALLATION.md, "MySQL".' }
