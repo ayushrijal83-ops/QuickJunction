@@ -20,6 +20,7 @@ on:
       - "tavora_lan.py"
       - "app/cli.py"
       - "config.py"
+      - "migrations/**"
       - ".github/workflows/installer.yml"
 
 permissions:

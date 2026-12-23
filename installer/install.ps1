@@ -66,6 +66,7 @@ if (-not (Test-Path $EnvFile)) {
         "SECRET_KEY=$secret",
         'LOG_LEVEL=INFO',
         'FLASK_RUN_PORT=5000',
+        'TAVORA_SINGLE_PROCESS=1',
         "QJ_BACKUP_DIR=$Data\backups",
         "QJ_BACKUP_ENCRYPTION_KEY_FILE=$Data\keys\tavora-backup.key",
         'QJ_BACKUP_RETENTION_COUNT=14'
@@ -73,9 +74,12 @@ if (-not (Test-Path $EnvFile)) {
     [IO.File]::WriteAllLines($EnvFile, $lines, (New-Object Text.UTF8Encoding $false))
     Log 'created .env'
 } else { Log '.env kept' }
-# An .env from an older install may predate the backup settings; add only what is missing.
+# An .env from an older install may predate these settings; add only what is missing.
+# TAVORA_SINGLE_PROCESS: this PC runs one server process, so no Redis is needed
+# (config.py). The server sets it itself; migrations, first-run and the flask
+# commands in the guides read it from here.
 $envText = [IO.File]::ReadAllText($EnvFile)
-foreach ($kv in @("QJ_BACKUP_DIR=$Data\backups", "QJ_BACKUP_ENCRYPTION_KEY_FILE=$Data\keys\tavora-backup.key")) {
+foreach ($kv in @("TAVORA_SINGLE_PROCESS=1", "QJ_BACKUP_DIR=$Data\backups", "QJ_BACKUP_ENCRYPTION_KEY_FILE=$Data\keys\tavora-backup.key")) {
     if ($envText -notmatch "(?m)^$($kv.Split('=')[0])=") { [IO.File]::AppendAllText($EnvFile, "`r`n$kv`r`n"); Log "added $($kv.Split('=')[0])" }
 }
 
@@ -169,7 +173,7 @@ $env:QJ_ASSUME_YES = '1'; $env:QJ_LOAD_DEMO = '0'
 $dbExit = $LASTEXITCODE
 Remove-Item Env:QJ_MYSQL_ADMIN_PASSWORD, Env:QJ_ASSUME_YES, Env:QJ_LOAD_DEMO -ErrorAction SilentlyContinue
 $RootPw = $null
-if ($dbExit -ne 0) { Die 'Database setup failed (wrong root password, or MySQL not running).' }
+if ($dbExit -ne 0) { Die 'Database setup failed. The lines above say why (often a wrong root password).' }
 
 # ---------------------------------------------------------------- backup key
 Step 'Checking the backup encryption key'

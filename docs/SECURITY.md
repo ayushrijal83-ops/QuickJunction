@@ -1954,7 +1954,7 @@ each operation atomic under a lock; its entries carry a random token too, so
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `REDIS_URL` | unset | `redis://`, `rediss://` (TLS) or `unix://`. Any other scheme, a missing host or a non-numeric port is refused at startup, without echoing the value. **Required by `ProductionConfig`.** |
+| `REDIS_URL` | unset | `redis://`, `rediss://` (TLS) or `unix://`. Any other scheme, a missing host or a non-numeric port is refused at startup, without echoing the value. **Required by `ProductionConfig`** unless `TAVORA_SINGLE_PROCESS=1` (the restaurant install: one server process, so its memory is the shared store). |
 | `REDIS_SOCKET_TIMEOUT_MS` | `200` | Connect and read timeout, 50–2000. |
 
 Credentials in the URL are supported but not required, because a
