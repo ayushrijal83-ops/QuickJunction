@@ -41,8 +41,11 @@
   </log>
 
   <!-- Least privilege: not LocalSystem. install.ps1 grants this account
-       write access to instance\ and logs\ and read access to .env only. -->
+       write access to instance\ and logs\ and read access to .env only, and
+       checks that the service really has it: WinSW ignores a tag it does not
+       know and falls back to LocalSystem. -->
   <serviceaccount>
-    <username>NT AUTHORITY\LocalService</username>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
   </serviceaccount>
 </service>

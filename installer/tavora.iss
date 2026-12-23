@@ -75,6 +75,13 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-Execution
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\installer\uninstall.ps1"""; RunOnceId: "TavoraUninstall"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
+; Program code only (Python adds cache files the installer does not know of).
+; Data folders are never listed here.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\migrations"
+Type: filesandordirs; Name: "{app}\runtime"
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\__pycache__"
 Type: files; Name: "{app}\TAVORA.url"
 Type: files; Name: "{app}\Connect a device.url"
 

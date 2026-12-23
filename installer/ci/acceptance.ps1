@@ -90,7 +90,7 @@ try {
         $ports = ($rule | Get-NetFirewallPortFilter).LocalPort
         "$($rule.Enabled)" -eq 'True' -and "$($rule.Profile)" -notmatch 'Public|Any' -and (($ports | Sort-Object) -join ',') -eq '443,80' }
 
-    Check 'a standard Windows user cannot read .env' {
+    Check 'a standard Windows user cannot read .env, the certificate key or the logs' {
         $password = ConvertTo-SecureString 'Standard-user-4821!' -AsPlainText -Force
         New-LocalUser tavoraci -Password $password | Out-Null
         Add-LocalGroupMember -SID 'S-1-5-32-545' -Member tavoraci -ErrorAction SilentlyContinue
@@ -99,7 +99,10 @@ try {
             (Start-Process cmd.exe -Credential $who -WorkingDirectory 'C:\' -Wait -PassThru -WindowStyle Hidden `
                 -ArgumentList "/c type `"$file`" >nul 2>&1").ExitCode }
         # README first: it proves the user could run and read at all.
-        (As-User "$App\README.md") -eq 0 -and (As-User "$App\.env") -ne 0 }
+        $key = (Get-ChildItem "$App\instance\tls" -Filter '*key*' | Select-Object -First 1).FullName
+        Write-Host "      key file: $key"
+        $key -and (As-User "$App\README.md") -eq 0 -and (As-User "$App\.env") -ne 0 -and
+            (As-User $key) -ne 0 -and (As-User "$App\logs\app.log") -ne 0 }
 
     Check 'a killed server is restarted by Windows' {
         $old = (Server).Id

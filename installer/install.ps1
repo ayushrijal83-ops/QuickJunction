@@ -189,8 +189,12 @@ icacls (Split-Path $KeyFile) /inheritance:r /grant:r 'Administrators:(OI)(CI)F' 
 
 # ---------------------------------------------------------------- permissions
 Step 'Setting file permissions (service account: LocalService)'
+# Not readable by ordinary Windows users: instance\ holds the private key every
+# device trusts (tls\), logs\ holds sign-in names and addresses.
 foreach ($d in 'instance', 'logs') {
-    icacls (Join-Path $App $d) /grant 'NT AUTHORITY\LocalService:(OI)(CI)M' | Out-Null
+    icacls (Join-Path $App $d) /inheritance:r /grant:r 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' `
+        'NT AUTHORITY\LocalService:(OI)(CI)M' | Out-Null
+    if ($LASTEXITCODE -ne 0) { Die "Could not set the permissions of $d." }
 }
 # .env holds the secret key and database password: admins, SYSTEM, and the service only.
 icacls $EnvFile /inheritance:r /grant:r 'Administrators:F' 'SYSTEM:F' 'NT AUTHORITY\LocalService:R' | Out-Null
@@ -213,6 +217,13 @@ if (-not (Get-Service TAVORA -ErrorAction SilentlyContinue)) {
     & $Svc install
     if ($LASTEXITCODE -ne 0) { Die 'Could not install the TAVORA service.' }
 }
+# Never run as LocalSystem: a fault in the web app would then own the whole PC.
+function Get-ServiceAccount { (Get-CimInstance Win32_Service -Filter "Name='TAVORA'").StartName }
+if ((Get-ServiceAccount) -notmatch 'Local ?Service$') {
+    sc.exe config TAVORA obj= 'NT AUTHORITY\LocalService' | Out-Null
+    Log 'service account set to LocalService'
+}
+if ((Get-ServiceAccount) -notmatch 'Local ?Service$') { Die "The TAVORA service would run as '$(Get-ServiceAccount)' instead of LocalService." }
 & $Svc start 2>&1 | Out-Null
 $up = $false
 for ($i = 0; $i -lt 30 -and -not $up; $i++) {
