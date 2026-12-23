@@ -65,6 +65,7 @@ from app.services.orders import (
 )
 from app.services.receipt import PAPER_ARG, layout_for, other_layout, resolve_paper_width
 from app.services.restaurant import get_restaurant
+from app.services.table_qr import build_bill
 from app.services.tables import seatable_tables
 from app.utils.authorization import get_current_user
 from app.utils.permissions import Permission, permission_required
@@ -233,6 +234,8 @@ def order_detail(order_id: int):
         payment_methods=list(PaymentMethod),
         discount_form=DiscountForm(),
         staff_max_discount=current_settings()[1],
+        # A QR guest who ordered in rounds asks for one bill: show the rest of it.
+        guest_bill=build_bill(order.table_session_id) if order.table_session_id else None,
     )
 
 

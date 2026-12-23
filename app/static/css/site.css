@@ -633,3 +633,34 @@
   .qj-site .qj-hero .lead { color: #444; }
   .qj-site .qj-status { color: #111 !important; background: none !important; border-color: #999 !important; }
 }
+
+/* === QR table guests (/t/...) ============================================== */
+.qj-site .qj-bottombar--guest { grid-template-columns: repeat(3, 1fr); }
+.qj-site a.qj-lang__btn { display: inline-flex; align-items: center; text-decoration: none; }
+.qj-site a.qj-lang__btn[aria-current] { background: var(--qj-brand); color: var(--qj-on-brand); }
+.qj-guest-list { display: grid; gap: var(--qj-space-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); }
+/* A category whose every dish is filtered out hides its heading too. */
+.qj-guest-group:not(:has([data-filter-text]:not([hidden]))) { display: none; }
+.qj-guest-dish {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: var(--qj-space-2) var(--qj-space-3);
+  padding: var(--qj-space-3);
+  scroll-margin-top: 6rem;
+}
+.qj-guest-dish img { width: 5.5rem; height: 5.5rem; object-fit: cover; border-radius: .5rem; }
+.qj-guest-dish__text { min-width: 0; overflow-wrap: anywhere; }
+.qj-guest-dish__foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--qj-space-3); }
+.qj-guest-step { display: inline-flex; align-items: center; gap: .35rem; }
+.qj-guest-step .btn { min-width: 2.75rem; min-height: 2.75rem; }
+.qj-guest-step__n { min-width: 2ch; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.qj-guest-bar { position: sticky; bottom: var(--qj-space-3); z-index: 1030; margin-top: var(--qj-space-4); }
+.qj-guest-line { display: flex; justify-content: space-between; align-items: center; gap: var(--qj-space-3); padding: var(--qj-space-2) 0; border-bottom: 1px solid var(--qj-line); }
+.qj-guest-line > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.qj-guest-line__end { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: .35rem; }
+.qj-guest-totals { display: grid; grid-template-columns: 1fr auto; gap: .25rem var(--qj-space-3); }
+.qj-guest-totals dt { font-weight: 400; }
+.qj-guest-totals dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 575.98px) {
+  .qj-guest-bar { bottom: calc(var(--qj-bar-h) + env(safe-area-inset-bottom) + var(--qj-space-2)); }
+}

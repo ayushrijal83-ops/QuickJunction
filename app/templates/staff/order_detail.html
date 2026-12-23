@@ -246,6 +246,26 @@
       </div>
     </div>
 
+    {% if guest_bill and guest_bill.orders | length > 1 %}
+    {# A QR guest who ordered in rounds sees one bill; each round is its own
+       order here and is paid on its own page. #}
+    <div class="card mb-4">
+      <div class="card-header"><strong>This guest's bill</strong></div>
+      <div class="card-body small">
+        <ul class="list-unstyled mb-2">
+          {% for o in guest_bill.orders %}
+          <li class="d-flex justify-content-between gap-2">
+            {% if o.id == order.id %}<strong aria-current="page">#{{ o.id }} (this order)</strong>
+            {% else %}<a href="{{ url_for('staff_orders.order_detail', order_id=o.id) }}">#{{ o.id }}</a>{% endif %}
+            <span>{% if o.status.value == "cancelled" %}cancelled{% elif o.total <= o.amount_settled %}paid{% else %}{{ (o.total - o.amount_settled) | money }} due{% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="d-flex justify-content-between border-top pt-2"><span>Balance due, all orders</span><strong class="qj-price">{{ guest_bill.balance | money }}</strong></div>
+      </div>
+    </div>
+    {% endif %}
+
     <div class="card mb-4">
       <div class="card-header"><strong>Payment</strong></div>
       <div class="card-body">

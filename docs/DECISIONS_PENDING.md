@@ -712,7 +712,9 @@ session (and bill) by link. Confirm the default.
 
 ## D-QR-04 — Guest session lifetime and online payment
 
-**Built:** sessions last 8 hours; guests pay staff (no online payment exists
+**Built:** sessions last 8 hours, but ordering ends earlier, when staff clear
+the table after the guest's orders are finished (2026-12-23; the bill stays
+readable for the 8 hours); guests pay staff (no online payment exists
 in TAVORA, so none was invented). Confirm 8 hours; decide whether online
 payment (eSewa, Khalti, cards) is ever wanted: that is new scope with a
 payment provider and its own security review.

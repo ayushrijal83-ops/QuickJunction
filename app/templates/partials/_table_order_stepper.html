@@ -1,0 +1,20 @@
+{# Quantity control for one dish on the guest pages. Each button is a plain
+   submit carrying the new quantity, so it works without JavaScript;
+   static/js/table_order.js sends the same form in the background.
+   Expects: item_id, name, quantity, max_quantity, swap (what the script
+   refreshes) and optionally next / category_id. #}
+<form class="qj-guest-step" method="post" action="{{ url_for('table_order.cart') }}" data-cart-form="{{ swap }}">
+  <input type="hidden" name="csrf_token" value="{{ form_token }}">
+  <input type="hidden" name="menu_item_id" value="{{ item_id }}">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  {% if category_id %}<input type="hidden" name="category_id" value="{{ category_id }}">{% endif %}
+  {% if quantity %}
+    <button class="btn btn-outline-primary" type="submit" name="quantity" value="{{ quantity - 1 }}" data-step="less"
+            aria-label="{{ 'Remove' if quantity == 1 else 'One less' }}: {{ name }}"><i class="bi bi-{{ 'trash' if quantity == 1 else 'dash-lg' }}" aria-hidden="true"></i></button>
+    <span class="qj-guest-step__n"><span class="visually-hidden">In your order: </span>{{ quantity }}</span>
+    <button class="btn btn-primary" type="submit" name="quantity" value="{{ quantity + 1 }}" data-step="more"
+            aria-label="One more: {{ name }}"{% if quantity >= max_quantity %} disabled{% endif %}><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+  {% else %}
+    <button class="btn btn-primary" type="submit" name="quantity" value="1" data-step="more" aria-label="Add {{ name }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add</button>
+  {% endif %}
+</form>

@@ -1,13 +1,30 @@
-{# Slim header for QR table guests: no account, cart or sign-in links. #}
+{# Slim header for QR table guests: no account, cart or sign-in links. The
+   language links use ?lang= (app/utils/locale.py), which needs no form token
+   and so also works over the plain-HTTP guest listener. #}
 <header class="qj-topnav navbar">
   <div class="container">
     <nav class="qj-topnav__bar" aria-label="Table ordering">
-      <span class="navbar-brand fw-semibold">{{ restaurant.name }}</span>
-      {% if table %}
+      <span class="qj-brand">
+        {% if has_logo %}<img class="qj-brand__logo" src="{{ url_for('branding.logo') }}" alt="" aria-hidden="true">{% endif %}
+        <span class="qj-brand__word"><span>{{ restaurant.name }}</span></span>
+      </span>
       <div class="qj-topnav__quick">
-        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('table_order.bill') }}"><i class="bi bi-receipt me-1" aria-hidden="true"></i>My bill</a>
+        {% if table %}
+        {% set here = request.endpoint if request.method == "GET" else "table_order.review" %}
+        <div class="qj-lang" role="group" aria-label="Menu language">
+          {% for code, label in locale_labels.items() %}
+          <a class="qj-lang__btn" href="{{ url_for(here, category_id=selected_category_id, lang=code) }}" lang="{{ code }}"{% if current_locale() == code %} aria-current="true"{% endif %} hreflang="{{ code }}">{{ label }}</a>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <button type="button" class="qj-icon-btn" data-theme-toggle aria-pressed="false" title="Switch theme">
+          <i class="bi bi-moon-stars" aria-hidden="true"></i><span class="visually-hidden">Switch between the light and dark theme</span>
+        </button>
+        {% if table %}
+        <a class="btn btn-outline-primary btn-sm d-none d-sm-inline-flex" href="{{ url_for('table_order.menu') }}">Menu</a>
+        <a class="btn btn-outline-primary btn-sm d-none d-sm-inline-flex" href="{{ url_for('table_order.bill') }}">My bill</a>
+        {% endif %}
       </div>
-      {% endif %}
     </nav>
   </div>
 </header>

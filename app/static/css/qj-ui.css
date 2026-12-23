@@ -429,6 +429,7 @@ body.qj-site,
   --qj-brand: #7a5a18;
   --qj-brand-rgb: 122, 90, 24;
   --qj-brand-hover: #644a13;
+  --qj-brand-dark: #644a13; /* site.css's hover/focus fill; without this the dark theme's pale gold leaks in */
   --qj-brand-active: #4f3a0e;
   --qj-brand-soft: #f6ecd6;
   --qj-brand-softer: #fbf5e7;

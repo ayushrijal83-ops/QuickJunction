@@ -11,7 +11,10 @@ Three things, kept apart on purpose:
    guest pages resolve the session from that secret alone -- never from a
    table id or order id in the URL -- so a guest reaches only their own
    session's cart, orders and bill. Sessions expire after
-   ``SESSION_LIFETIME``. With shared sessions switched on, a guest may hand
+   ``SESSION_LIFETIME``. When staff clear the table for the next party
+   (``tables.end_finished_visits``) the visit ends: the guest can still read
+   and download that bill, but no longer order, and the next scan starts a
+   fresh session. With shared sessions switched on, a guest may hand
    their session link to others at the table (explicit membership: whoever
    holds the secret); otherwise each phone orders and pays on its own.
 3. **Orders and bills.** A guest order goes through ``orders.checkout`` -- the
@@ -33,6 +36,7 @@ from decimal import Decimal
 
 import sqlalchemy as sa
 from flask import current_app
+from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models.audit_log import AuditEvent
@@ -49,6 +53,7 @@ from app.services.orders import MAX_DISTINCT_LINES, MAX_QUANTITY_PER_ITEM, Check
 from app.services.restaurant import get_restaurant
 from app.services.tables import new_qr_token as new_token
 from app.utils.clock import db_now
+from app.utils.formatting import money
 from app.utils.permissions import Permission
 
 SESSION_LIFETIME = timedelta(hours=8)
@@ -211,7 +216,7 @@ def qr_pdf(tables: list[RestaurantTable]) -> bytes:
         pdf.cell(180, 12, _latin1(restaurant.name), align="C")
         pdf.set_font("Helvetica", "B", 40)
         pdf.set_xy(15, y + 16)
-        pdf.cell(180, 18, _latin1(f"Table {table.name}"), align="C")
+        pdf.cell(180, 18, _latin1(table.label), align="C")
         _draw_qr(pdf, qr_url(table), 45, y + 40, 120)
         pdf.set_font("Helvetica", "B", 20)
         pdf.set_xy(15, y + 165)
@@ -245,14 +250,26 @@ def start_session(table: RestaurantTable) -> tuple[str, TableSession]:
 
 
 def session_for(secret: str | None) -> TableSession | None:
-    """The live session for a cookie secret, or ``None`` (unknown, expired,
-    revoked). The only way any guest page finds its session."""
+    """The session for a cookie secret, or ``None`` (unknown or expired). The
+    only way any guest page finds its session. An *ended* visit is still
+    returned: its bill stays readable; ``ordering_closed`` refuses the rest."""
     if not secret or len(secret) > 128:
         return None
     session = db.session.scalar(sa.select(TableSession).where(TableSession.token_hash == _hash(secret)))
-    if session is None or session.revoked_at is not None or session.expires_at <= db_now():
+    if session is None or session.expires_at <= db_now():
         return None
     return session
+
+
+def ordering_closed(session: TableSession) -> str | None:
+    """Why this session cannot order at all, in words for the guest, or
+    ``None``. (Whether the *table* is taking orders is decided at checkout,
+    under its row lock.)"""
+    if session.revoked_at is not None:
+        return "This visit has ended. Scan the code on your table to start a new order."
+    if not settings()["qr_ordering_enabled"]:
+        return "Ordering from the table is switched off. Please ask our staff."
+    return None
 
 
 def form_token(secret: str) -> str:
@@ -271,50 +288,94 @@ def get_cart(session: TableSession) -> dict[str, int]:
     return {k: v for k, v in cart.items() if isinstance(v, int)} if isinstance(cart, dict) else {}
 
 
+def _swap_cart(session_id: int, seen: str | None, new: str | None) -> bool:
+    """Replace the cart only if it is still exactly ``seen``, in one
+    conditional UPDATE. A shared session has several phones on one cart: the
+    row lock serialises them, and whoever read an older cart gets ``False``
+    instead of overwriting it. No commit here."""
+    unchanged = TableSession.cart_json.is_(None) if seen is None else TableSession.cart_json == seen
+    return db.session.execute(
+        sa.update(TableSession).where(TableSession.id == session_id, TableSession.revoked_at.is_(None), unchanged)
+        .values(cart_json=new).execution_options(synchronize_session=False)
+    ).rowcount == 1
+
+
 def set_quantity(session: TableSession, menu_item_id, quantity) -> None:
     """Add, change or (quantity 0) remove one line. Bounds match checkout's;
     prices are never stored here -- checkout reads the live menu."""
+    if closed := ordering_closed(session):
+        raise TableQRError({"cart": [closed]})
     try:
         item_id, quantity = int(menu_item_id), int(quantity)
     except (TypeError, ValueError):
         raise TableQRError({"cart": ["Choose a dish and a quantity."]})
     if item_id <= 0 or quantity < 0 or quantity > MAX_QUANTITY_PER_ITEM:
         raise TableQRError({"cart": [f"Choose between 1 and {MAX_QUANTITY_PER_ITEM}."]})
-    cart = get_cart(session)
-    if quantity == 0:
-        cart.pop(str(item_id), None)
-    else:
-        if str(item_id) not in cart and len(cart) >= MAX_DISTINCT_LINES:
-            raise TableQRError({"cart": ["Your order has too many different dishes."]})
-        cart[str(item_id)] = quantity
-    session.cart_json = json.dumps(cart)
-    db.session.commit()
+    session_id = session.id
+    for _ in range(5):
+        seen, cart = session.cart_json, get_cart(session)
+        if quantity == 0:
+            cart.pop(str(item_id), None)
+        else:
+            if str(item_id) not in cart and len(cart) >= MAX_DISTINCT_LINES:
+                raise TableQRError({"cart": ["Your order has too many different dishes."]})
+            cart[str(item_id)] = quantity
+        new = json.dumps(cart) if cart else None
+        if new == seen:
+            return
+        # End the read transaction first, so the UPDATE is judged against what
+        # others have committed; both branches leave ``session`` to be re-read.
+        db.session.rollback()
+        if _swap_cart(session_id, seen, new):
+            db.session.commit()
+            return
+        db.session.rollback()
+    raise TableQRError({"cart": ["Someone else is changing this order. Please try again."]})
 
 
 def place_order(session: TableSession, client_token: str, notes: str | None = None, *,
                 ip_address=None, user_agent=None) -> tuple[Order, bool]:
     """Place the session's cart as a dine-in order at its table. Returns
     ``(order, created)``: a resubmitted form (same ``client_token``) gets the
-    order it already created, never a second one."""
+    order it already created, never a second one.
+
+    The cart is claimed (emptied) *inside* the order's transaction, before
+    checkout: two phones sending one shared cart at the same moment get one
+    order, a crash cannot leave a sent cart behind to be sent again, and a
+    refused order puts the cart back untouched."""
     if not client_token or len(client_token) > 64:
         raise CheckoutError({"cart": ["This order form has expired. Please review your order again."]})
-    existing = db.session.scalar(sa.select(Order).where(Order.client_token == client_token,
-                                                         Order.table_session_id == session.id))
-    if existing is not None:
+    session_id, table_id = session.id, session.table_id
+
+    def already_placed():
+        return db.session.scalar(sa.select(Order).where(Order.client_token == client_token,
+                                                         Order.table_session_id == session_id))
+
+    if (existing := already_placed()) is not None:
         return existing, False
-    if not settings()["qr_ordering_enabled"]:
-        raise CheckoutError({"cart": ["Ordering from the table is switched off. Please ask our staff."]})
+    if closed := ordering_closed(session):
+        raise CheckoutError({"cart": [closed]})
+    seen, cart = session.cart_json, get_cart(session)
+    if not cart:
+        raise CheckoutError({"cart": ["Your order is empty."]})
 
     def audit(order):
         return record_event(AuditEvent.ORDER_CREATED, success=True, user_id=None, ip_address=ip_address,
                             user_agent=user_agent, metadata={"order_id": order.id, "total": str(order.total),
-                                                             "channel": "qr", "table_id": session.table_id})
+                                                             "channel": "qr", "table_id": table_id})
 
-    order = checkout(None, get_cart(session), OrderSource.DINE_IN, session.table_id, audit=audit,
-                     table_session=session, notes=notes, client_token=client_token)
-    session = db.session.get(TableSession, session.id)
-    session.cart_json = None
-    db.session.commit()
+    db.session.rollback()          # a fresh transaction: the claim must see what others committed
+    if not _swap_cart(session_id, seen, None):
+        db.session.rollback()
+        if (existing := already_placed()) is not None:      # the other half of a double tap won
+            return existing, False
+        raise CheckoutError({"cart": ["This order was just sent or changed on another phone. Please check it again."]})
+    try:
+        order = checkout(None, cart, OrderSource.DINE_IN, table_id, audit=audit,
+                         table_session=session, notes=notes, client_token=client_token)
+    except ValidationError:
+        db.session.rollback()      # some refusals come before checkout writes: undo the claim
+        raise
     return order, True
 
 
@@ -334,16 +395,17 @@ class Bill:
     finalized: bool      # every live order completed: the bill will not change again
 
 
-def session_orders(session: TableSession) -> list[Order]:
-    return list(db.session.scalars(sa.select(Order).where(Order.table_session_id == session.id)
+def session_orders(session_id: int) -> list[Order]:
+    return list(db.session.scalars(sa.select(Order).where(Order.table_session_id == session_id)
+                                   .options(selectinload(Order.items), selectinload(Order.ledger_entries))
                                    .order_by(Order.id)))
 
 
-def build_bill(session: TableSession) -> Bill:
+def build_bill(session_id: int) -> Bill:
     """Totals from the orders' own snapshots and ``amount_settled`` (the
     ledger's projection) -- never from today's menu or tax rate. Cancelled
     orders are listed but charge nothing."""
-    orders = session_orders(session)
+    orders = session_orders(session_id)
     live = [o for o in orders if o.status is not OrderStatus.CANCELLED]
     zero = Decimal("0.00")
     subtotal = sum((o.subtotal for o in live), zero)
@@ -366,15 +428,11 @@ def build_bill(session: TableSession) -> Bill:
     return Bill(orders, subtotal, discount, tax, total, paid, refunded, balance, status, finalized)
 
 
-def _money(value: Decimal) -> str:
-    return f"Rs. {value:,.2f}"
-
-
 def bill_pdf(session: TableSession) -> bytes:
     """The finalized bill, drawn from the saved orders. Each order keeps its
     own bill number (the order id, owner decision D-POS-02). No tax-invoice
     wording and no PAN/VAT line until D-LEGAL-02 is answered."""
-    bill = build_bill(session)
+    bill = build_bill(session.id)
     restaurant = get_restaurant()
     pdf = _pdf()
     pdf.add_page()
@@ -386,7 +444,7 @@ def bill_pdf(session: TableSession) -> bytes:
             pdf.cell(0, 5, _latin1(line), new_x="LMARGIN", new_y="NEXT", align="C")
     pdf.ln(3)
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 7, _latin1(f"Bill - Table {session.table.name}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 7, _latin1(f"Bill - {session.table.label}"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 9)
     pdf.cell(0, 5, f"Printed {db_now():%Y-%m-%d %H:%M}", new_x="LMARGIN", new_y="NEXT")
 
@@ -406,22 +464,22 @@ def bill_pdf(session: TableSession) -> bytes:
                  new_x="LMARGIN", new_y="NEXT")
         row(("Item", "Qty", "Unit price", "Amount"), bold=True)
         for item in order.items:
-            row((item.item_name_snapshot, item.quantity, _money(item.unit_price_snapshot), _money(item.line_total)))
+            row((item.item_name_snapshot, item.quantity, money(item.unit_price_snapshot), money(item.line_total)))
         if order.discount_amount:
-            row(("Discount", "", "", "-" + _money(order.discount_amount)))
-        row((f"Tax ({order.tax_rate}%)", "", "", _money(order.tax_amount)))
-        row(("Order total", "", "", _money(order.total)), bold=True)
+            row(("Discount", "", "", money(-order.discount_amount)))
+        row((f"Tax ({order.tax_rate}%)", "", "", money(order.tax_amount)))
+        row(("Order total", "", "", money(order.total)), bold=True)
         for entry in order.ledger_entries:
             label = {LedgerEntryType.PAYMENT: f"Payment ({entry.method.value if entry.method else ''})",
                      LedgerEntryType.REFUND: "Refund",
                      LedgerEntryType.CORRECTION: "Correction"}.get(entry.entry_type, "Adjustment")
-            row((f"{label}  ref. {entry.id}", "", "", _money(entry.amount)))
+            row((f"{label}  ref. {entry.id}", "", "", money(entry.amount)))
 
     pdf.ln(4)
     for label, value in (("Subtotal", bill.subtotal), ("Discounts", -bill.discount), ("Tax", bill.tax),
                          ("Grand total", bill.total), ("Paid (net of refunds)", bill.paid),
                          ("Balance due", bill.balance)):
-        row((label, "", "", _money(value)), bold=label in ("Grand total", "Balance due"))
+        row((label, "", "", money(value)), bold=label in ("Grand total", "Balance due"))
     pdf.ln(2)
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 7, f"Status: {bill.status.upper()}", new_x="LMARGIN", new_y="NEXT")

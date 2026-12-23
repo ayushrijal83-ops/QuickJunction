@@ -89,10 +89,14 @@ because guests' phones do not have the restaurant's certificate installed
 ## The guest's experience
 
 1. Join the restaurant Wi-Fi, scan the table code.
-2. *You're ordering from Table 05.* Browse by category, choose quantities,
-   **Review order**: dishes, quantities, prices, tax and estimated total.
+2. *You're ordering from Table 05.* Read the menu in English or Nepali,
+   search or browse by category, tap **Add** and **+ / −** (the page keeps its
+   place; without JavaScript the same buttons reload it), then **Review
+   order**: dishes, quantities, prices, tax and estimated total.
 3. Add a note for the kitchen, **Send order to the kitchen**. A double tap
-   or a retry after the Wi-Fi drops never creates a second order.
+   or a retry after the Wi-Fi drops never creates a second order. If the order
+   is refused (a dish just sold out, the table is being cleaned), the cart and
+   the note are kept and the page says which dish.
 4. **My bill**: every order with its bill number, items, discounts, tax,
    grand total, amount paid, refunds, balance and status (unpaid / partly
    paid / paid). It refreshes every 30 seconds and shows "Connection lost,
@@ -103,6 +107,22 @@ because guests' phones do not have the restaurant's certificate installed
 
 The guest's session lasts 8 hours on that phone. Scanning again on the same
 phone at the same table keeps it; a different table starts a new one.
+
+**When the visit ends.** Once a guest's orders are all finished and staff set
+the table back to *Available*, that visit is over: the guest can still read
+and download the bill, but cannot order to the table any more, and their next
+scan starts a new, empty bill. Freeing a table while food is still coming
+ends nothing. So **mark tables Available when the party has left**; it is what
+separates lunch from dinner. A guest who scans again after that no longer has
+the old bill on the phone (staff can reprint it).
+
+**One bill, several orders.** A guest who orders in rounds has one bill but
+several order numbers. Staff see them together under *This guest's bill* on
+each order page, with the total still due; each order is paid on its own page.
+
+**Shared bills.** Phones sharing a session share one cart. Edits made at the
+same moment are both kept, and if two people press *Send* together the
+kitchen gets one order; the other phone is told to check again.
 
 ### What the PDF does not contain yet
 

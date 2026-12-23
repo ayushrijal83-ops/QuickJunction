@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import secrets
 
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models.order import Order, OrderStatus
 from app.models.restaurant_table import MAX_CAPACITY, MIN_CAPACITY, RestaurantTable, TableStatus
+from app.models.table_session import TableSession
 from app.models.user import User
 from app.services.audit import commit_with
 from app.services.errors import ValidationError
 from app.services.access import authorize, authorize_actor
+from app.utils.clock import db_now
 from app.utils.permissions import Permission
 
 S = TableStatus
@@ -106,6 +109,9 @@ def change_table_status(table: RestaurantTable, raw_status: str | None, *, actor
     previous = table.status
     if new_status not in ALLOWED_TABLE_TRANSITIONS[previous]:
         raise TableError({"status": [f"Cannot change a table from {previous.value} to {new_status.value}."]})
+    if new_status is S.AVAILABLE and previous is not S.RESERVED:
+        # Before the table row is written: guest checkout locks session, then table.
+        end_finished_visits(table.id)
     table.status = new_status
     commit_with(audit, previous)
     return previous
@@ -121,6 +127,22 @@ def release_table_if_idle(table_id: int) -> None:
     ).first()
     if table.status == S.OCCUPIED and still_busy is None:
         table.status = S.CLEANING
+
+
+def end_finished_visits(table_id: int) -> None:
+    """The table is free for the next party, so QR guests whose orders are all
+    finished may no longer order to it (app/services/table_qr.py). A session
+    with food still coming, or that has not ordered yet, is left alone. No
+    commit here."""
+    placed = sa.select(Order.table_session_id).where(Order.table_id == table_id, Order.table_session_id.isnot(None))
+    open_ = set(db.session.scalars(placed.where(Order.status.in_(ACTIVE_ORDER_STATUSES))))
+    finished = db.session.scalars(
+        sa.select(TableSession).where(TableSession.id.in_(placed), TableSession.revoked_at.is_(None))
+    ).all()
+    for session in finished:
+        if session.id not in open_:
+            session.revoked_at = db_now()
+    db.session.flush()
 
 
 def list_tables() -> list[RestaurantTable]:

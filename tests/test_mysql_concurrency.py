@@ -746,3 +746,71 @@ def test_two_orders_racing_to_complete_cannot_oversell_a_scarce_ingredient(app, 
         assert sales_this_round == 1
         assert _db.session.query(StockMovement).filter_by(
             ingredient_id=bean_id, movement_type=MovementType.SALE, order_id=loser_id).count() == 0
+
+
+def test_shared_qr_cart_under_real_concurrency(app, db):
+    """Phones sharing one guest session (app/services/table_qr.py): one cart
+    sent twice at once is one order, two edits at once are both kept, and
+    clearing the table while a guest orders never deadlocks."""
+    from app.models.restaurant_table import RestaurantTable, TableStatus
+    from app.models.restaurant_profile import RestaurantProfile
+    from app.models.table_session import TableSession
+    from app.services import table_qr
+    from app.services.tables import change_table_status
+    from tests.authz_baseline_world import build_world
+
+    world = build_world()
+    profile = _db.session.get(RestaurantProfile, 1) or RestaurantProfile(id=1, name="Race")
+    profile.qr_ordering_enabled = True
+    _db.session.add(profile)
+    _db.session.commit()
+    item_id, table_id = world.item.id, world.table.id
+
+    def send(session_id, token):
+        def act():
+            try:
+                order, created = table_qr.place_order(_db.session.get(TableSession, session_id), token)
+                return "created" if created else "repeat"
+            except table_qr.ValidationError:
+                return "refused"
+        return act
+
+    def edit(session_id, dish):
+        return lambda: table_qr.set_quantity(_db.session.get(TableSession, session_id), dish, 1)
+
+    def clear():
+        change_table_status(_db.session.get(RestaurantTable, table_id), "available")
+        return "cleared"
+
+    def fresh_session():
+        _db.session.rollback()
+        return table_qr.start_session(_db.session.get(RestaurantTable, table_id))[1].id
+
+    def orders(session_id):
+        _db.session.rollback()
+        return _db.session.query(Order).filter_by(table_session_id=session_id).all()
+
+    for n in range(ROUNDS):
+        session_id = fresh_session()
+        assert _race(app, edit(session_id, item_id), edit(session_id, item_id + 5000)) == [None, None]
+        _db.session.rollback()
+        session = _db.session.get(TableSession, session_id)
+        assert set(table_qr.get_cart(session)) == {str(item_id), str(item_id + 5000)}
+        table_qr.set_quantity(session, item_id + 5000, 0)
+
+        results = _race(app, send(session_id, f"{n}-a"), send(session_id, f"{n}-b"))
+        assert sorted(map(str, results)) == ["created", "refused"], results
+        assert len(orders(session_id)) == 1
+
+        table_qr.set_quantity(_db.session.get(TableSession, session_id), item_id, 1)
+        _db.session.rollback()
+        results = _race(app, send(session_id, f"{n}-same"), send(session_id, f"{n}-same"))
+        assert sorted(map(str, results)) == ["created", "repeat"], results
+
+        for order in orders(session_id):                 # finished: clearing the table ends this visit
+            order.status = OrderStatus.COMPLETED
+        table_qr.set_quantity(_db.session.get(TableSession, session_id), item_id, 1)
+        _db.session.get(RestaurantTable, table_id).status = TableStatus.OCCUPIED
+        _db.session.commit()
+        results = _race(app, send(session_id, f"{n}-late"), clear)
+        assert "cleared" in results and set(map(str, results)) <= {"cleared", "created", "refused"}, results

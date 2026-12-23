@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from flask import Flask, Response, request, session
 
 CONTENT_SECURITY_POLICY = "; ".join([
@@ -32,6 +34,17 @@ CONTENT_SECURITY_POLICY = "; ".join([
     "form-action 'self'",
     "frame-ancestors 'none'",
 ])
+
+
+def set_download_name(response: Response, filename: str) -> None:
+    """Offer ``response`` as a download called ``filename``, whatever is in it.
+    Headers carry Latin-1 only, so a Nepali table name needs the RFC 5987 form
+    (``filename*``) beside a plain-ASCII fallback; quotes are escaped."""
+    plain = filename.encode("ascii", "ignore").decode()
+    names = {"filename": plain}
+    if plain != filename:
+        names["filename*"] = "UTF-8''" + quote(filename, safe="")
+    response.headers.set("Content-Disposition", "attachment", **names)
 
 
 def register_security_headers(app: Flask) -> None:

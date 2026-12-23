@@ -11,7 +11,7 @@
 </div>
 <div class="text-center p-4 bg-white text-dark rounded">
   <h2 class="h3">{{ restaurant.name }}</h2>
-  <p class="display-6 fw-bold">Table {{ table.name }}</p>
+  <p class="display-6 fw-bold">{{ table.label }}</p>
   <img src="{{ url_for('tables.qr_png', table_id=table.id) }}" alt="QR code for table {{ table.name }}" width="320" height="320">
   <p class="h5 mt-3">Scan to view the menu &amp; order</p>
   <p class="small text-secondary d-print-none">{{ url }}{% if not table.qr_active %} &middot; <strong class="text-danger">switched off</strong>{% endif %}</p>

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "partials/_dashboard.html" import steps %}
 {% block head %}<noscript><meta http-equiv="refresh" content="30"></noscript><meta name="qj-auto-refresh" content="30">{% endblock %}
-{% block title %}My bill &mdash; Table {{ table.name }}{% endblock %}
+{% block title %}My bill &mdash; {{ table.label }}{% endblock %}
 {% block content %}
 <h1 class="h4 mb-1">My bill</h1>
-<p class="text-secondary">{{ restaurant.name }} &middot; Table {{ table.name }} &middot; updates every 30 seconds</p>
+<p class="text-secondary">{{ restaurant.name }} &middot; {{ table.label }} &middot; updates every 30 seconds</p>
 {% if not bill.orders %}
   <p>You haven't ordered yet. <a href="{{ url_for('table_order.menu') }}">See the menu</a>.</p>
 {% else %}
@@ -11,8 +12,11 @@
   <section class="qj-panel p-3 mb-3" aria-labelledby="order-{{ order.id }}">
     <div class="d-flex justify-content-between flex-wrap gap-2">
       <h2 class="h6 mb-0" id="order-{{ order.id }}">Bill no. {{ order.id }} &middot; {{ order.created_at.strftime("%Y-%m-%d %H:%M") }}</h2>
-      <span class="badge text-bg-{{ 'secondary' if order.status == OrderStatus.CANCELLED else 'primary' }}">{{ order.status.value | replace('_', ' ') | capitalize }}</span>
+      <strong class="small">{{ {"pending": "Waiting for the kitchen", "confirmed": "Confirmed by the kitchen", "preparing": "Being prepared",
+        "ready": "Ready to serve", "served": "Served"}.get(order.status.value, order.status.value | capitalize) }}</strong>
     </div>
+    {% if order.status not in (OrderStatus.CANCELLED, OrderStatus.COMPLETED) %}<div class="my-3">{{ steps(order) }}</div>{% endif %}
+    {% if order.status == OrderStatus.CANCELLED %}<p class="small text-secondary mb-0 mt-1">Cancelled by the restaurant &mdash; not charged.</p>{% endif %}
     <ul class="list-unstyled small mt-2 mb-0">
       {% for item in order.items %}
         <li class="d-flex justify-content-between"><span>{{ item.quantity }} &times; {{ item.item_name_snapshot }}{% if show_amounts %} @ {{ item.unit_price_snapshot | money }}{% endif %}</span>{% if show_amounts %}<span>{{ item.line_total | money }}</span>{% endif %}</li>
@@ -49,5 +53,6 @@
     <input class="form-control form-control-sm" readonly value="{{ join_url }}" aria-label="Link to share this bill">
   </details>
 {% endif %}
-<p class="mt-3"><a class="btn btn-outline-primary" href="{{ url_for('table_order.menu') }}">Order more</a></p>
+{% if closed %}<p class="mt-3 text-secondary">{{ closed }}</p>
+{% elif bill.orders %}<p class="mt-3"><a class="btn btn-outline-primary" href="{{ url_for('table_order.menu') }}">Order more</a></p>{% endif %}
 {% endblock %}

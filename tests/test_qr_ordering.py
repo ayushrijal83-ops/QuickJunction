@@ -11,6 +11,7 @@ from decimal import Decimal as D
 
 import pytest
 from flask import g
+from werkzeug.http import parse_options_header
 
 from app.extensions import db as _db
 from app.models.audit_log import AuditEvent, AuditLog
@@ -354,7 +355,7 @@ def test_the_bill_follows_discounts_payments_and_refunds(app, w):
     apply_discount(order, "fixed", "50.00", "regular guest", admin)
     _db.session.expire_all()
     order = _db.session.get(Order, order.id)
-    bill = table_qr.build_bill(_db.session.query(TableSession).one())
+    bill = table_qr.build_bill(_db.session.query(TableSession).one().id)
     assert bill.discount == D("50.00") and bill.total == order.total
 
     payment = record_ledger_payment(order, "100.00", "cash", w.accounts["staff"])
@@ -366,7 +367,7 @@ def test_the_bill_follows_discounts_payments_and_refunds(app, w):
     assert "Paid" in page and "Partly" not in page
 
     refund_ledger_payment(payment, "40.00", "dish sent back", admin)
-    bill = table_qr.build_bill(_db.session.query(TableSession).one())
+    bill = table_qr.build_bill(_db.session.query(TableSession).one().id)
     assert bill.refunded == D("40.00") and bill.balance == D("40.00") and bill.status == "partly paid"
     assert "Refunded" in _bill_for(guest)
 
@@ -493,3 +494,176 @@ def test_the_guest_flash_cookie_drops_secure_only_on_plain_http_guest_pages(app,
         assert "Secure" in secure.headers.get("Set-Cookie", "")
     finally:
         app.config["SESSION_COOKIE_SECURE"] = False
+
+
+# ======================================================================================
+# Shared carts, ended visits and hostile names (2026-12-23)
+# ======================================================================================
+
+
+def _add(client, item, quantity):
+    return client.post("/t/cart", data={"csrf_token": _token(client), "menu_item_id": item.id, "quantity": quantity})
+
+
+def _finish(order, staff):
+    for step in (OrderStatus.CONFIRMED, OrderStatus.PREPARING, OrderStatus.READY, OrderStatus.COMPLETED):
+        update_order_status(_db.session.get(Order, order.id), step, actor=staff)
+
+
+def _clear_table(table, staff):
+    from app.services.tables import change_table_status
+
+    _db.session.expire_all()
+    assert table.status is TableStatus.CLEANING
+    change_table_status(table, "available", actor=staff)
+
+
+def _someone_else_commits(monkeypatch, name, change):
+    """Run ``change`` (another phone's committed request) once, between this
+    request's read of the cart and its write."""
+    real, done = getattr(table_qr, name), []
+
+    def wrapper(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not done:
+            done.append(1)
+            change()
+        return result
+
+    monkeypatch.setattr(table_qr, name, wrapper)
+
+
+def test_two_members_sending_one_cart_create_one_order(app, w, monkeypatch):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    _add(guest, w.item, 2)
+    session = _db.session.query(TableSession).one()
+    _someone_else_commits(monkeypatch, "get_cart", lambda: table_qr.place_order(session, "phone-a"))
+    with pytest.raises(table_qr.CheckoutError):
+        table_qr.place_order(session, "phone-b")
+    assert [o.client_token for o in _guest_orders(w.table)] == ["phone-a"]
+
+
+def test_a_simultaneous_double_tap_returns_the_first_order(app, w, monkeypatch):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    _add(guest, w.item, 2)
+    session = _db.session.query(TableSession).one()
+    _someone_else_commits(monkeypatch, "get_cart", lambda: table_qr.place_order(session, "same"))
+    order, created = table_qr.place_order(session, "same")
+    assert not created and [o.id for o in _guest_orders(w.table)] == [order.id]
+
+
+def test_an_edit_racing_a_sent_order_does_not_bring_its_dishes_back(app, w, monkeypatch):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    _add(guest, w.item, 2)
+    session = _db.session.query(TableSession).one()
+    _someone_else_commits(monkeypatch, "get_cart", lambda: table_qr.place_order(session, "sent"))
+    table_qr.set_quantity(session, w.item.id + 1000, 1)
+    _db.session.expire_all()
+    assert table_qr.get_cart(session) == {str(w.item.id + 1000): 1}
+
+
+def test_a_refused_order_keeps_the_cart_and_the_note(app, w):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    form = _token(guest)
+    _add(guest, w.item, 2)
+    w.table.status = TableStatus.CLEANING
+    _db.session.commit()
+    refused = guest.post("/t/order", data={"csrf_token": form, "client_token": "n" * 32,
+                                           "notes": "peanut <allergy>"})
+    page = refused.get_data(as_text=True)
+    assert refused.status_code == 400 and "peanut &lt;allergy&gt;" in page and "not taking orders" in page
+    _db.session.expire_all()
+    assert table_qr.get_cart(_db.session.query(TableSession).one()) == {str(w.item.id): 2}
+
+
+def test_clearing_the_table_ends_the_visit_but_keeps_its_bill(app, w):
+    guest, staff = _guest(app), w.accounts["staff"]
+    _scan(guest, w.table)
+    form = _token(guest)
+    _order(guest, w.item, 1)
+    (order,) = _guest_orders(w.table)
+    _finish(order, staff)
+    guest.get(f"/t/{w.table.qr_token}")                      # still at the table: the same visit
+    assert f"Bill no. {order.id}" in _bill_for(guest)
+    _clear_table(w.table, staff)
+
+    assert f"Bill no. {order.id}" in _bill_for(guest)        # they can still keep their bill
+    assert guest.get("/t/bill.pdf").status_code == 200
+    assert "visit has ended" in guest.get("/t/menu").get_data(as_text=True)
+    guest.post("/t/cart", data={"csrf_token": form, "menu_item_id": w.item.id, "quantity": 1})
+    guest.post("/t/order", data={"csrf_token": form, "client_token": "z" * 32})
+    assert len(_guest_orders(w.table)) == 1                  # but no longer order to it
+
+    _scan(guest, w.table)                                    # back for dinner: a new, empty bill
+    assert "Bill no." not in _bill_for(guest)
+    _order(guest, w.item, 1)
+    assert len(_guest_orders(w.table)) == 2
+
+
+def test_freeing_a_table_does_not_end_a_visit_still_in_progress(app, w):
+    from app.services.tables import change_table_status
+
+    ordering, browsing = _guest(app), _guest(app)
+    _scan(ordering, w.table)
+    _scan(browsing, w.table)
+    _order(ordering, w.item, 1)
+    _db.session.expire_all()
+    change_table_status(w.table, "available", actor=w.accounts["staff"])       # by hand, food still coming
+    assert _db.session.query(TableSession).filter(TableSession.revoked_at.isnot(None)).count() == 0
+
+
+@pytest.mark.parametrize("name", ["टेबल १", 'Bar "A"; x=1'])
+def test_downloads_work_for_any_table_name(app, w, client, name):
+    update_table(w.table, name, 4)
+    guest = _guest(app)
+    _scan(guest, w.table)
+    _order(guest, w.item, 1)
+    _finish(_guest_orders(w.table)[0], w.accounts["staff"])
+    bill = guest.get("/t/bill.pdf")
+    _as(client, w.accounts["admin"])
+    card = client.get(f"/admin/tables/{w.table.id}/qr.png?download=1")
+    for response in (bill, card):
+        header = response.headers["Content-Disposition"]
+        assert response.status_code == 200 and header.isascii()
+        kind, options = parse_options_header(header)
+        assert kind == "attachment" and set(options) == {"filename"} and name in options["filename"]
+
+
+def test_guest_pages_are_never_cached(app, w):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    for page in ("/t/menu", "/t/order", "/t/bill"):
+        assert guest.get(page).headers["Cache-Control"] == "no-store"
+
+
+def test_a_guest_can_read_the_menu_in_nepali(app, w):
+    from app.models.enums import Locale
+    from app.models.menu_item import MenuItemTranslation
+
+    _db.session.add(MenuItemTranslation(menu_item_id=w.item.id, locale=Locale.NE, name="मोमो"))
+    _db.session.commit()
+    guest = _guest(app)
+    _scan(guest, w.table)
+    assert 'href="/t/menu?lang=ne"' in guest.get("/t/menu").get_data(as_text=True)
+    g.pop("locale", None)                                    # tests share one ``g`` across requests
+    assert "मोमो" in guest.get("/t/menu?lang=ne").get_data(as_text=True)
+    assert "मोमो" in guest.get("/t/menu").get_data(as_text=True)                # remembered
+
+
+def test_staff_see_the_guests_other_orders_and_what_they_owe(app, w, client):
+    guest, other = _guest(app), _guest(app)
+    _scan(guest, w.table)
+    _scan(other, w.table)
+    _order(guest, w.item, 1)
+    _order(guest, w.item, 2)
+    _order(other, w.item, 5)
+    first, second, stranger = _guest_orders(w.table)
+    _as(client, w.accounts["staff"])
+    page = client.get(f"/staff/orders/{first.id}", headers=HTML).get_data(as_text=True)
+    assert "This guest&#39;s bill" in page or "This guest's bill" in page
+    assert f"/staff/orders/{second.id}\"" in page and f"/staff/orders/{stranger.id}\"" not in page
+    assert f"{first.total + second.total:,.2f}" in page

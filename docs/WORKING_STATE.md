@@ -1,6 +1,6 @@
 # Working state
 
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-23
 **Read this first; update it at the end of every session.**
 
 ## Where things stand
@@ -16,8 +16,23 @@ migrations and backup monitoring. **Committed locally on 2026-12-19
 
 | Repo | Branch | State |
 |---|---|---|
-| QuickJunction | `main` | `15a94cb` + this docs commit, local only; `origin/main` is still `8b8d74d` |
+| QuickJunction | `main` | QR ordering (`f1a4d58`) and its 2026-12-23 hardening committed and pushed (user-approved) |
 | TavoraHQ | `main` @ `3f17690` | local only, no remote |
+| TavoraHQ | `feature/hq-ui-overhaul` @ `3f17690` | created 2026-12-19 from `main`; holds the **uncommitted HQ platform build** (below). No commits, push or merge to `main` without user approval |
+
+## HQ platform build (2026-12-19, TavoraHQ, uncommitted, awaiting commit approval)
+
+Session sign-in with users, 9 built-in roles + custom roles, restaurant/branch
+tenant scope; restaurants, branch lifecycle and token issue/rotate in the web
+app; monitoring, health history, backups, RMS versions; plans,
+subscriptions, licenses, manual payments with verification; AI relay
+switch/limits/usage; alerts; audit log; security centre; settings; search;
+CSV exports; light/dark design system. Migration `0003_hq_platform`. Needs
+`HQ_SECRET_KEY` in HQ's `.env` now. Detail: `TavoraHQ/docs/ARCHITECTURE.md`
+(decisions HQ-D1..D12), `docs/TRACKER.md`, `docs/RMS_INTEGRATION_CONTRACT.md`.
+Tests 74 passed; ruff clean; browser-checked on a scratch DB (desktop, light
+and dark; mobile not verified). No RMS code changed. Blocked by decision:
+sales analytics (HQ-D3), invoices (legal fields).
 
 ## Done on 2026-12-19
 
@@ -58,29 +73,40 @@ migrations and backup monitoring. **Committed locally on 2026-12-19
 
 **Tests (local):** see "Test results" below.
 
-## In progress: QR table ordering (2026-12-19, uncommitted, user has not approved a commit)
+## QR ordering hardening (2026-12-23, committed and pushed)
 
-Guests scan a table QR, order from their phone and see their own bill and PDF.
-Built in `app/services/table_qr.py`, `app/routes/table_order.py` (guest,
-`/t/...`), admin routes in `app/routes/tables.py`, migration `a9c4e2f7b1d3`
-(new head), templates `app/templates/table_order/` and `tables/qr_*.html`.
-New deps: segno, fpdf2 (+Pillow, fonttools, defusedxml). Guest pages run over
-plain HTTP on the LAN (port 80 listener passes `/t/` through), D-QR-01..04
-recorded. Guide `docs/guides/QR_ORDERING.md`; status in the tracker. Pins
-updated: routes 93→110, workforce map 74→83, rate limits +2, decisions 33→37,
-migration head.
+QR ordering itself is committed (`f1a4d58`). This session reviewed it and
+fixed, each with a test that failed first:
 
-QR tests (local): SQLite full suite 5692 passed, 0 failed, 103 skipped
-(environmental). MySQL 8.0.46 (disposable), the 40 affected test files (orders,
-checkout, payments, kitchen, POS, MySQL drills, every migration, QR): 674
-passed, 30 skipped (SQLite-only), 1 xfailed, 0 failed. A full MySQL run was not
-completed locally (the matrix test crawls on the scratch server); CI will run it.
-Redis tests not run locally (Docker daemon off). Installer not rebuilt with QR.
+- **Double orders on a shared cart.** The cart was emptied in a second commit
+  after the order. It is now claimed inside the order's transaction by a
+  conditional UPDATE; cart edits use the same compare-and-swap.
+- **Visits never ended** (`revoked_at` was never set): the last party could
+  order to a cleared table, and a returning guest got the old bill. Setting a
+  table *Available* now ends finished visits; the bill stays readable.
+- **HTTP 500 on downloads** for table names in Nepali script (header encoding).
+- **The kitchen note was lost** when an order was refused.
+- Guest pages are `no-store`; PDF money uses the same digit grouping as screens.
+
+Added: English/Nepali switch, search, photos, +/- buttons without a page
+reload (`static/js/table_order.js`, optional), progress on the bill, and *This
+guest's bill* on the staff order page. No migration, route, permission or
+dependency change. Guide and D-QR-04 updated.
+
+Also fixed: `migrations/env.py` switched off the app's own loggers after an
+in-process migration, which made `test_authz_shadow` fail when it ran after a
+migration test (already so on `f1a4d58`).
+
+Tests (local, 2026-12-23): SQLite full suite on the final code, 5703 passed,
+104 skipped, 1 xfailed, 0 failed. MySQL 8.0.46 (disposable): `test_mysql_concurrency.py` (new shared-cart
+race test included) and the QR tests pass. Guest pages checked in Chrome at
+390 px, light and dark. Not checked: real phones, the new staff panel in a
+browser, Redis tests. Installer not rebuilt.
 
 ## Next steps (in order)
 
-0. **QR table ordering is uncommitted:** ask the user to approve a commit; then rebuild `TAVORA-Setup.exe`.
-1. **Ask the user before pushing RMS**, then confirm CI `test-mysql` is green.
+0. Rebuild `TAVORA-Setup.exe` (it predates QR ordering).
+1. Confirm CI is green for the 2026-12-23 push, `test-mysql` above all.
 2. **Run the installer on a clean Windows PC/VM** and tick
    `docs/guides/PILOT_CHECKLIST.md` §1. It has been built, never executed.
 3. **Answer D-LEGAL-01 / D-POS-02** (accountant or IRD): possibly blocks the pilot.
@@ -112,7 +138,7 @@ Redis tests not run locally (Docker daemon off). Installer not rebuilt with QR.
 | RMS, MySQL 8.0.46 disposable | **5426 passed, 82 skipped, 1 xfailed, 2 failed**; the 2 were `test_decision_register` collected with the old pins mid-run; rerun on MySQL: 7/7 pass |
 | RMS migration files on MySQL | 149 passed, 21 skipped (SQLite-only), 1 xfailed; full base round trip included |
 | Privilege-separation live drill (MySQL) | passed (first time ever run) |
-| TavoraHQ | 33 passed |
+| TavoraHQ | 74 passed (feature/hq-ui-overhaul, uncommitted) |
 | Real-browser checks (headless Chrome) | kitchen reconnect drill; form sign-in over LAN HTTPS |
 | pip-audit, shipped runtime | no known vulnerabilities |
 

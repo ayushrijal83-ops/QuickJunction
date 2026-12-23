@@ -1,17 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Menu &mdash; Table {{ table.name }}{% endblock %}
+{% block title %}Menu &mdash; {{ table.label }}{% endblock %}
 {% block content %}
-<div class="qj-panel p-3 mb-3 d-flex flex-wrap align-items-center gap-2" role="status">
-  <i class="bi bi-geo-alt-fill text-primary" aria-hidden="true"></i>
-  <strong>You're ordering from Table {{ table.name }}.</strong>
-  {% if cart.item_count %}
-    <a class="btn btn-primary btn-sm ms-auto" href="{{ url_for('table_order.review') }}">Review order ({{ cart.item_count }}) &middot; {{ cart.subtotal | money }}</a>
-  {% endif %}
-</div>
-{% if not qr_settings.qr_ordering_enabled %}
-  <div class="alert alert-warning" role="alert">Ordering from the table is paused. Please ask our staff.</div>
+<h1 class="h4 mb-3"><i class="bi bi-geo-alt-fill text-primary me-1" aria-hidden="true"></i>You're ordering from {{ table.label }}.</h1>
+{% if closed %}
+  <div class="alert alert-warning" role="alert">{{ closed }}
+    {% if table_session.revoked_at %}<a class="alert-link" href="{{ url_for('table_order.bill') }}">See your bill</a>{% endif %}</div>
+{% elif table.status.value not in ("available", "occupied") %}
+  <div class="alert alert-warning" role="alert">This table isn't taking orders just now. Please ask our staff before you order.</div>
 {% endif %}
 
+{% if items %}
+<div class="qj-search mb-3">
+  <i class="bi bi-search" aria-hidden="true"></i>
+  <label class="visually-hidden" for="guest-search">Search dishes</label>
+  <input class="form-control" type="search" id="guest-search" placeholder="Search dishes, e.g. vegan" autocomplete="off"
+         data-filter="#guest-menu" data-filter-empty="#guest-no-match">
+</div>
+{% endif %}
 <nav class="qj-pills mb-3" aria-label="Menu categories">
   <a class="qj-pill" href="{{ url_for('table_order.menu') }}"{% if not selected_category_id %} aria-current="page"{% endif %}>All</a>
   {% for category in categories %}{% set c = localized(category) %}
@@ -20,30 +25,43 @@
 </nav>
 
 {% if items %}
-<ul class="list-unstyled d-grid gap-2">
-  {% for item in items %}{% set t = localized(item) %}{% set in_cart = cart_quantities.get(item.id|string, 0) %}
-  <li class="qj-panel p-3" id="item-{{ item.id }}">
-    <div class="d-flex justify-content-between gap-3">
-      <div>
-        <h2 class="h6 mb-1" lang="{{ t.lang }}">{{ t.name }}</h2>
-        {% if t.description %}<p class="small text-secondary mb-1" lang="{{ t.lang }}">{{ t.description }}</p>{% endif %}
-        <span class="small text-secondary">{{ item.dietary_type.value | replace('_', ' ') }} &middot; {{ item.spice_level.value }}</span>
-      </div>
-      <strong class="text-nowrap">{{ item.price | money }}</strong>
+<div id="guest-menu">
+{# list_public_menu_items is already in category order. #}
+{% for item in items %}
+  {% if loop.changed(item.category_id) %}
+    {% if not loop.first %}</ul></section>{% endif %}
+    {% set c = localized(item.category) %}
+    <section class="qj-guest-group" aria-labelledby="cat-{{ item.category_id }}">
+    <h2 class="h5 mt-4 mb-2" id="cat-{{ item.category_id }}" lang="{{ c.lang }}">{{ c.name }}</h2>
+    <ul class="list-unstyled qj-guest-list">
+  {% endif %}
+  {% set t = localized(item) %}{% set diet = item.dietary_type.value %}
+  <li class="qj-panel qj-guest-dish" id="item-{{ item.id }}"
+      data-filter-text="{{ (t.name ~ ' ' ~ item.name ~ ' ' ~ item.category.name ~ ' ' ~ item.cuisine.value ~ ' ' ~ diet ~ ' ' ~ (t.description or '')) | lower | replace('_', ' ') }}">
+    <img src="{{ dish_image(item) }}" alt="" loading="lazy" decoding="async" width="88" height="88">
+    <div class="qj-guest-dish__text">
+      <h3 class="h6 mb-1" lang="{{ t.lang }}">{{ t.name }}</h3>
+      {% if t.description %}<p class="small text-secondary mb-1" lang="{{ t.description_lang }}">{{ t.description }}</p>{% endif %}
+      <p class="small text-secondary mb-0"><span class="qj-veg qj-veg--{{ {'vegetarian': 'veg', 'vegan': 'veg', 'eggetarian': 'egg'}.get(diet, 'non') }}" aria-hidden="true"></span>
+        {{ diet | replace('_', '-') | capitalize }}{% if item.spice_level.value != "none" %} &middot; {{ item.spice_level.value | replace('_', ' ') | capitalize }} spice{% endif %}</p>
     </div>
-    <form class="d-flex align-items-center gap-2 mt-2" method="post" action="{{ url_for('table_order.cart') }}">
-      <input type="hidden" name="csrf_token" value="{{ form_token }}">
-      <input type="hidden" name="menu_item_id" value="{{ item.id }}">
-      <label class="visually-hidden" for="qty-{{ item.id }}">Quantity of {{ t.name }}</label>
-      <input class="form-control form-control-lg" style="max-width: 6rem" type="number" inputmode="numeric" min="0" max="20"
-             id="qty-{{ item.id }}" name="quantity" value="{{ in_cart or 1 }}">
-      <button class="btn btn-primary btn-lg flex-grow-1" type="submit">{{ "Update" if in_cart else "Add" }}</button>
-    </form>
-    {% if in_cart %}<p class="small mb-0 mt-1 text-success">{{ in_cart }} in your order</p>{% endif %}
+    <div class="qj-guest-dish__foot">
+      <strong class="qj-price text-nowrap">{{ item.price | money }}</strong>
+      {% if not closed %}{% with item_id=item.id, name=t.name, quantity=cart_quantities.get(item.id|string, 0), category_id=selected_category_id, swap="#item-" ~ item.id ~ ",#guest-order-bar,#guest-order-tab" %}{% include "partials/_table_order_stepper.html" %}{% endwith %}{% endif %}
+    </div>
   </li>
-  {% endfor %}
-</ul>
+  {% if loop.last %}</ul></section>{% endif %}
+{% endfor %}
+</div>
+<p class="text-secondary" id="guest-no-match" hidden>No dish matches that search.</p>
 {% else %}
   <p class="text-secondary">Nothing is available in this category right now.</p>
 {% endif %}
+
+<div class="qj-guest-bar" id="guest-order-bar">
+  {% if cart.item_count and not closed %}
+  <a class="btn btn-primary btn-lg w-100 d-flex justify-content-between" href="{{ url_for('table_order.review') }}"><span>Review order ({{ cart.item_count }})</span><span>{{ cart.subtotal | money }}</span></a>
+  {% endif %}
+</div>
 {% endblock %}
+{% block scripts %}<script src="{{ asset('js/table_order.js') }}" defer></script>{% endblock %}

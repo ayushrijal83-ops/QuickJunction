@@ -26,6 +26,7 @@ from app.services.tables import (
     update_table,
 )
 from app.utils.authorization import get_current_user
+from app.utils.headers import set_download_name
 from app.utils.permissions import Permission, permission_required
 from app.utils.request_meta import client_ip, user_agent
 
@@ -155,7 +156,7 @@ def _qr_download(table_id: int, kind: str):
                                                                                     "application/pdf")
     response = Response(body, mimetype=mimetype)
     if request.args.get("download"):
-        response.headers["Content-Disposition"] = f'attachment; filename="table-{table.name}-qr.{kind}"'
+        set_download_name(response, f"table-{table.name}-qr.{kind}")
     response.headers["Cache-Control"] = "no-store"
     return response
 

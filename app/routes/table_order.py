@@ -20,6 +20,7 @@ import secrets
 from flask import Blueprint, Response, abort, flash, make_response, redirect, render_template, request, url_for
 
 from app.extensions import csrf, db
+from app.models.menu_item import MenuItem
 from app.models.order import OrderStatus
 from app.services import table_qr
 from app.services.cart import build_cart_view
@@ -28,6 +29,7 @@ from app.services.menu import list_public_categories, list_public_menu_items
 from app.services.pricing import preview
 from app.services.restaurant import get_restaurant
 from app.utils.errors import render_error, render_rate_limited
+from app.utils.headers import set_download_name
 from app.utils.ratelimit import qr_order_limiter, qr_scan_limiter
 from app.utils.request_meta import client_ip, user_agent
 
@@ -35,6 +37,14 @@ table_order_bp = Blueprint("table_order", __name__, url_prefix="/t")
 csrf.exempt(table_order_bp)
 
 COOKIE = "tavora_table"
+
+
+@table_order_bp.after_request
+def _private(response):
+    """A guest's own pages: never kept by the browser or a proxy, so the back
+    button cannot show an old cart or, on a shared phone, someone's bill."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _set_cookie(response, secret: str):
@@ -66,8 +76,17 @@ def _check_form() -> None:
         abort(400)
 
 
+def _flash_errors(exc: ValidationError) -> None:
+    for messages in exc.errors.values():
+        for message in messages:
+            flash(message, "error")
+
+
 def _page(template: str, session, **context):
     return render_template(template, table_session=session, table=session.table,
+                           closed=table_qr.ordering_closed(session),
+                           guest_cart_count=sum(table_qr.get_cart(session).values()),
+                           max_quantity=table_qr.MAX_QUANTITY_PER_ITEM,
                            restaurant=get_restaurant(), qr_settings=table_qr.settings(),
                            form_token=table_qr.form_token(request.cookies.get(COOKIE, "")), **context)
 
@@ -85,7 +104,7 @@ def scan(token: str):
     if table is None:
         return render_template("table_order/invalid.html"), 404
     current = _session()
-    if current is not None and current.table_id == table.id:
+    if current is not None and current.table_id == table.id and current.revoked_at is None:
         return redirect(url_for("table_order.menu"))
     secret, _ = table_qr.start_session(table)
     return _set_cookie(redirect(url_for("table_order.menu")), secret)
@@ -118,20 +137,24 @@ def cart():
     try:
         table_qr.set_quantity(session, request.form.get("menu_item_id"), request.form.get("quantity"))
     except ValidationError as exc:
-        for messages in exc.errors.values():
-            for message in messages:
-                flash(message, "error")
-    target = "table_order.review" if request.form.get("next") == "review" else "table_order.menu"
-    return redirect(url_for(target, _anchor=f"item-{request.form.get('menu_item_id', '')}"
-                            if target == "table_order.menu" else None))
+        _flash_errors(exc)
+    if request.form.get("next") == "review":
+        return redirect(url_for("table_order.review"))
+    return redirect(url_for("table_order.menu", category_id=request.form.get("category_id", type=int),
+                            _anchor=f"item-{request.form.get('menu_item_id', '')}"))
 
 
 @table_order_bp.get("/order")
 def review():
-    session = _require_session()
+    return _review(_require_session())
+
+
+def _review(session, notes: str = ""):
     cart = build_cart_view(table_qr.get_cart(session))
     tax_rate, tax_amount, total = preview(cart.subtotal)  # display only; checkout recomputes
-    return _page("table_order/review.html", session, cart=cart, tax_rate=tax_rate, tax_amount=tax_amount,
+    gone = [line.menu_item_id for line in cart.lines if not line.available]
+    gone_items = {i.id: i for i in db.session.query(MenuItem).filter(MenuItem.id.in_(gone))} if gone else {}
+    return _page("table_order/review.html", session, cart=cart, gone_items=gone_items, notes=notes, tax_rate=tax_rate, tax_amount=tax_amount,
                  estimated_total=total, client_token=secrets.token_urlsafe(24))
 
 
@@ -148,10 +171,9 @@ def place():
                                               user_agent=user_agent())
     except ValidationError as exc:
         db.session.rollback()
-        for messages in exc.errors.values():
-            for message in messages:
-                flash(message, "error")
-        return redirect(url_for("table_order.review"))
+        _flash_errors(exc)
+        # Not a redirect: the note may be an allergy, and must survive a refusal.
+        return _review(session, notes=request.form.get("notes", "")[:500]), 400
     flash(f"Order #{order.id} sent to the kitchen." if created else f"Order #{order.id} was already sent.",
           "success")
     return redirect(url_for("table_order.bill"))
@@ -161,7 +183,7 @@ def place():
 def bill():
     session = _require_session()
     settings = table_qr.settings()
-    return _page("table_order/bill.html", session, bill=table_qr.build_bill(session),
+    return _page("table_order/bill.html", session, bill=table_qr.build_bill(session.id),
                  show_amounts=settings["qr_bill_enabled"], OrderStatus=OrderStatus,
                  join_url=url_for("table_order.join", secret=request.cookies.get(COOKIE), _external=True)
                  if settings["qr_shared_sessions"] else None)
@@ -171,10 +193,9 @@ def bill():
 def bill_pdf():
     session = _require_session()
     settings = table_qr.settings()
-    bill = table_qr.build_bill(session)
+    bill = table_qr.build_bill(session.id)
     if not (settings["qr_bill_enabled"] and settings["qr_pdf_enabled"]) or not bill.finalized:
         return render_error(404, "The bill can be downloaded once the restaurant has completed your order.")
     response = Response(table_qr.bill_pdf(session), mimetype="application/pdf")
-    response.headers["Content-Disposition"] = f'attachment; filename="bill-table-{session.table.name}.pdf"'
-    response.headers["Cache-Control"] = "no-store"
+    set_download_name(response, f"bill-table-{session.table.name}.pdf")
     return response

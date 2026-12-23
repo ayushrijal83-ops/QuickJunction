@@ -67,5 +67,10 @@ class RestaurantTable(db.Model):
         sa.DateTime, server_default=sa.func.now(), onupdate=sa.func.now(), nullable=False
     )
 
+    @property
+    def label(self) -> str:
+        """For guests: "Table T05", but not "Table Table 5"."""
+        return self.name if self.name.lower().startswith("table") else f"Table {self.name}"
+
     def __repr__(self) -> str:  # pragma: no cover - debug aid only
         return f"<RestaurantTable id={self.id} name={self.name!r} status={self.status.value}>"

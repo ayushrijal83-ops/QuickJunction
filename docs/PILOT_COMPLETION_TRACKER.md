@@ -60,7 +60,7 @@ file in `docs/DECISIONS_PENDING.md`. Nothing is discarded.
 - **UI/accessibility**: no redesign; the only UI change is the
   connection-lost banner (`role="alert"`).
 
-## QR table ordering and guest bills (2026-12-19, uncommitted)
+## QR table ordering and guest bills (2026-12-19, `f1a4d58`; hardened 2026-12-23)
 
 Guide: `docs/guides/QR_ORDERING.md`. Decisions: D-QR-01..04.
 

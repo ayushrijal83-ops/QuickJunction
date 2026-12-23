@@ -341,10 +341,12 @@
         </ul>
       </div>
       {% endif %}
+      {% if not table_mode %}
       <div class="col-6 col-md-4 small">
         <div class="qj-eyebrow text-white-50 mb-2">Good to know</div>
         <p class="mb-0">Recommendations are computed locally. AI explanations are advisory only.</p>
       </div>
+      {% endif %}
     </div>
     <div class="border-top border-secondary border-opacity-25 mt-4 pt-3 small d-flex flex-wrap justify-content-between gap-2">
       <span>&copy; {{ restaurant.name }}{% if restaurant.name not in ("TAVORA", "Quick Junction") %} &middot; Powered by TAVORA{% endif %}</span>
