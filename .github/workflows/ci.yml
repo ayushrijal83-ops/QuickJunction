@@ -135,7 +135,8 @@ jobs:
             echo "::error::MySQL concurrency tests were skipped; TEST_DATABASE_URL is not reaching MySQL." >&2
             exit 1
           fi
-          grep -Eq "^15 passed" concurrency.txt || { echo "::error::expected 15 passed concurrency tests" >&2; exit 1; }
+          # 16 since 2026-12-23: the shared QR cart race.
+          grep -Eq "^16 passed" concurrency.txt || { echo "::error::expected 16 passed concurrency tests" >&2; exit 1; }
       - name: Guard - MySQL username-collation tests must execute, not skip
         run: |
           set -o pipefail
@@ -186,12 +187,14 @@ jobs:
           # key, which MySQL refuses with error 1553. Both were invisible on
           # SQLite, so this guard exists to keep them that way no longer.
           #
-          # Exactly "76 passed, 22 skipped, 1 xfailed": the 22 skips are all
-          # SQLite-only foreign-key cases plus known issue #32 (full downgrade
-          # to base on MySQL), each with a stated reason -- run with -rs so
+          # Exactly "79 passed, 21 skipped, 1 xfailed" (76 / 22 until
+          # 2026-12-19: known issue #32 was closed, so the full downgrade to
+          # base runs here instead of skipping, and two migration tests were
+          # added). The 21 skips are all SQLite-only cases, each with a stated
+          # reason -- run with -rs so
           # they are listed, not silent. Any other number means the set
           # changed and this line needs updating, which is the point.
-          grep -Eq "^76 passed, 22 skipped, 1 xfailed(, [0-9]+ warnings?)? in " campaign_migrations.txt             || { echo "::error::expected exactly 76 passed / 22 skipped / 1 xfailed campaign migration tests on MySQL" >&2; exit 1; }
+          grep -Eq "^79 passed, 21 skipped, 1 xfailed(, [0-9]+ warnings?)? in " campaign_migrations.txt             || { echo "::error::expected exactly 79 passed / 21 skipped / 1 xfailed campaign migration tests on MySQL" >&2; exit 1; }
 
   test-redis:
     name: Tests (Redis rate limiter)

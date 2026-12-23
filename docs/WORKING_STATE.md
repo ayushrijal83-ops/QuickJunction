@@ -106,7 +106,9 @@ browser, Redis tests. Installer not rebuilt.
 ## Next steps (in order)
 
 0. Rebuild `TAVORA-Setup.exe` (it predates QR ordering).
-1. Confirm CI is green for the 2026-12-23 push, `test-mysql` above all.
+1. Confirm CI is green. The 2026-12-19 run failed only on a stale count guard
+   in `ci.yml` (all 5704 MySQL tests passed); `05e39e0` fails on the same kind
+   of guard. The counts are corrected in the commit after it.
 2. **Run the installer on a clean Windows PC/VM** and tick
    `docs/guides/PILOT_CHECKLIST.md` §1. It has been built, never executed.
 3. **Answer D-LEGAL-01 / D-POS-02** (accountant or IRD): possibly blocks the pilot.
