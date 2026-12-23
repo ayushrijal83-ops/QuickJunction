@@ -1,0 +1,6 @@
+# TAVORA -- browser tests only (tests/test_table_order_browser.py, CI job
+# test-browser). Never installed with the application or by the installer.
+# Uses the Google Chrome already on the machine, so no browser is downloaded.
+#
+#   pip install -r requirements.txt -r requirements-browser.txt
+playwright==1.66.1

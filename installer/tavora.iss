@@ -94,8 +94,9 @@ end;
 
 function InitializeUninstall(): Boolean;
 begin
-  Result := MsgBox('This removes the TAVORA program and its Windows service.' + #13#10#13#10 +
+  // Suppressible, so an unattended uninstall (/VERYSILENT /SUPPRESSMSGBOXES) does not wait forever.
+  Result := SuppressibleMsgBox('This removes the TAVORA program and its Windows service.' + #13#10#13#10 +
     'Your restaurant data is KEPT: the database, settings (.env), certificates, logs and backups. ' +
     'To remove those too, follow "Removing all data" in the Update and uninstall guide.' + #13#10#13#10 +
-    'Continue?', mbConfirmation, MB_YESNO) = IDYES;
+    'Continue?', mbConfirmation, MB_YESNO, IDYES) = IDYES;
 end;

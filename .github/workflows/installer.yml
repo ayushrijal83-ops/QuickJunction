@@ -1,0 +1,53 @@
+# Builds TAVORA-Setup.exe on a fresh Windows machine and runs it there: install,
+# upgrade, uninstall, reinstall (installer/ci/acceptance.ps1).
+#
+# The machine is Windows Server 2025, not Windows 11, and is destroyed after
+# the run. The built installer is deliberately not uploaded: this repository is
+# public, and publishing a build is the owner's decision.
+name: Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "installer-test/**"]
+    paths:
+      - "installer/**"
+      - "requirements.txt"
+      - "scripts/db_setup.py"
+      - "scripts/scheduled_backup.py"
+      - "scripts/backup_database.py"
+      - "tavora_server.py"
+      - "tavora_lan.py"
+      - "app/cli.py"
+      - "config.py"
+      - ".github/workflows/installer.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    name: Build and run on a clean Windows machine
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5       # for the test driver only; TAVORA brings its own
+        with:
+          python-version: "3.11"
+      - name: Install Inno Setup if missing
+        shell: powershell
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            winget install --id JRSoftware.InnoSetup -e --accept-package-agreements --accept-source-agreements
+          }
+      - name: Build TAVORA-Setup.exe
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File installer\build.ps1
+      - name: Install, upgrade, uninstall, reinstall
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File installer\ci\acceptance.ps1

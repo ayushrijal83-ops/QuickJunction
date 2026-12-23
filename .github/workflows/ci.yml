@@ -43,6 +43,10 @@
 #                    TEST_REDIS_URL), with a guard that fails the job unless
 #                    exactly 23 Redis tests ran and passed. The other two jobs run the same
 #                    files with no Redis: the in-memory path.
+#   test-browser     the QR guest pages in real Chrome
+#                    (tests/test_table_order_browser.py, 8 tests; the other
+#                    jobs skip that file). The installer has its own workflow,
+#                    installer.yml.
 #   dependency-audit pip-audit. Blocking for the runtime environment
 #                    (requirements.txt, resolved and installed); report-only for
 #                    the optional AI stack (requirements-ai.txt) -- see
@@ -236,6 +240,25 @@ jobs:
           # 14 from S1-A (the Lua window) + 9 from S1-B (reservations, release,
           # Retry-After, and the routes wired to Redis).
           grep -Eq "^23 passed in " ratelimit_redis.txt || { echo "::error::expected exactly 23 passed Redis rate-limiter tests (none skipped); is TEST_REDIS_URL reaching Redis?" >&2; exit 1; }
+
+  test-browser:
+    name: Tests (guest pages in Chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies (Chrome is part of the runner image)
+        run: python -m pip install -r requirements.txt -r requirements-browser.txt
+      - name: Run the browser tests and require all 8 to pass
+        run: |
+          set -o pipefail
+          python -m pytest tests/test_table_order_browser.py -o addopts="" -q -rs | tee browser.txt
+          grep -Eq "^8 passed" browser.txt || { echo "::error::expected exactly 8 passed browser tests (none skipped)" >&2; exit 1; }
 
   dependency-audit:
     name: Dependency audit (pip-audit)

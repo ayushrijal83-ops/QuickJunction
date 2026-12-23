@@ -135,7 +135,11 @@ if ($NewServer) {
     } while ($RootPw.Length -lt 12 -or $RootPw -ne $again)
     $env:MYSQL_PWD = ''
     $escaped = $RootPw.Replace("\", "\\").Replace("'", "\'")
-    & $Mysql -h 127.0.0.1 -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$escaped';" 2>$null
+    # Through stdin, not -e: PowerShell 5.1 drops a double quote inside an argument,
+    # which would silently set a different password; and arguments show in the process list.
+    $OutputEncoding = New-Object Text.UTF8Encoding $false
+    "ALTER USER 'root'@'localhost' IDENTIFIED BY '$escaped';" |
+        & $Mysql -h 127.0.0.1 -u root --default-character-set=utf8mb4 2>$null
     if ($LASTEXITCODE -ne 0) { Die 'Could not set the MySQL root password.' }
     Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
 } else {
