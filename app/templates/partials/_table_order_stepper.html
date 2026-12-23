@@ -1,11 +1,13 @@
 {# Quantity control for one dish on the guest pages. Each button is a plain
-   submit carrying the new quantity, so it works without JavaScript;
+   submit carrying the new quantity (and the one this page showed), so it works without JavaScript;
    static/js/table_order.js sends the same form in the background.
    Expects: item_id, name, quantity, max_quantity, swap (what the script
    refreshes) and optionally next / category_id. #}
-<form class="qj-guest-step" method="post" action="{{ url_for('table_order.cart') }}" data-cart-form="{{ swap }}">
+<form class="qj-guest-step" method="post" action="{{ url_for('table_order.cart') }}" data-cart-form="{{ swap }}"
+      data-cart-page="{{ url_for('table_order.review') if next == 'review' else url_for('table_order.menu', category_id=category_id) }}">
   <input type="hidden" name="csrf_token" value="{{ form_token }}">
   <input type="hidden" name="menu_item_id" value="{{ item_id }}">
+  <input type="hidden" name="was" value="{{ quantity }}">
   {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
   {% if category_id %}<input type="hidden" name="category_id" value="{{ category_id }}">{% endif %}
   {% if quantity %}

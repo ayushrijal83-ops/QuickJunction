@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models.order import Order, OrderStatus
+from app.models.payment_ledger import LedgerEntryType, PaymentLedgerEntry
 from app.models.restaurant_table import MAX_CAPACITY, MIN_CAPACITY, RestaurantTable, TableStatus
 from app.models.table_session import TableSession
 from app.models.user import User
@@ -109,7 +110,7 @@ def change_table_status(table: RestaurantTable, raw_status: str | None, *, actor
     previous = table.status
     if new_status not in ALLOWED_TABLE_TRANSITIONS[previous]:
         raise TableError({"status": [f"Cannot change a table from {previous.value} to {new_status.value}."]})
-    if new_status is S.AVAILABLE and previous is not S.RESERVED:
+    if previous is S.AVAILABLE:
         # Before the table row is written: guest checkout locks session, then table.
         end_finished_visits(table.id)
     table.status = new_status
@@ -129,20 +130,52 @@ def release_table_if_idle(table_id: int) -> None:
         table.status = S.CLEANING
 
 
+def finished_visits(session_ids, *, lock: bool = False) -> set[int]:
+    """Which of these QR guest sessions are done: something was served, and
+    every order that was not cancelled is completed and paid. Paid means the
+    guest handed the money over: a later refund does not reopen the visit.
+
+    Completed alone is not enough. An order is completed when the food is out,
+    with the guest still at the table and often still to pay."""
+    orders = sa.select(Order.id, Order.table_session_id, Order.status, Order.total, Order.amount_settled).where(
+        Order.table_session_id.in_(session_ids))
+    if lock:                                    # the latest committed rows, not this transaction's snapshot
+        orders = orders.with_for_update(read=True)
+    live = [o for o in db.session.execute(orders) if o.status is not OrderStatus.CANCELLED]
+    refunded = dict(db.session.execute(
+        sa.select(PaymentLedgerEntry.order_id, -sa.func.sum(PaymentLedgerEntry.amount))
+        .where(PaymentLedgerEntry.order_id.in_([o.id for o in live]),
+               PaymentLedgerEntry.entry_type == LedgerEntryType.REFUND)
+        .group_by(PaymentLedgerEntry.order_id)).all()) if live else {}
+    unfinished = {o.table_session_id for o in live
+                  if o.status is not OrderStatus.COMPLETED or o.amount_settled + refunded.get(o.id, 0) < o.total}
+    return {o.table_session_id for o in live} - unfinished
+
+
 def end_finished_visits(table_id: int) -> None:
-    """The table is free for the next party, so QR guests whose orders are all
-    finished may no longer order to it (app/services/table_qr.py). A session
-    with food still coming, or that has not ordered yet, is left alone. No
-    commit here."""
-    placed = sa.select(Order.table_session_id).where(Order.table_id == table_id, Order.table_session_id.isnot(None))
-    open_ = set(db.session.scalars(placed.where(Order.status.in_(ACTIVE_ORDER_STATUSES))))
-    finished = db.session.scalars(
-        sa.select(TableSession).where(TableSession.id.in_(placed), TableSession.revoked_at.is_(None))
+    """The table is being taken from AVAILABLE, so the parties before it are
+    gone: their finished QR visits may not order to it again. (While the table
+    is still AVAILABLE, ``table_qr.visit_ended`` works this out itself.) A
+    session another transaction holds is placing an order, so it is not
+    finished: skipped, never waited for. No commit here."""
+    ids = db.session.scalars(
+        sa.select(TableSession.id).where(TableSession.table_id == table_id, TableSession.revoked_at.is_(None),
+                                         TableSession.expires_at > db_now()).with_for_update(skip_locked=True)
     ).all()
-    for session in finished:
-        if session.id not in open_:
-            session.revoked_at = db_now()
-    db.session.flush()
+    if ids and (done := finished_visits(ids, lock=True)):
+        db.session.execute(sa.update(TableSession).where(TableSession.id.in_(done)).values(revoked_at=db_now()))
+
+
+def takes_guest_orders(table: RestaurantTable, session_id: int) -> bool:
+    """May this QR guest order at this table now? CLEANING is where a table
+    goes by itself once its orders are completed, which is also when a seated
+    guest asks for dessert: a guest who already ordered here may go on. For
+    anyone else it needs a member of staff first."""
+    if not table.qr_active:
+        return False
+    if table.status is S.CLEANING:
+        return db.session.scalar(sa.select(Order.id).where(Order.table_session_id == session_id).limit(1)) is not None
+    return table.status in (S.AVAILABLE, S.OCCUPIED)
 
 
 def list_tables() -> list[RestaurantTable]:

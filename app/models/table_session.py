@@ -30,9 +30,9 @@ class TableSession(db.Model):
     cart_json: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime, server_default=sa.func.now(), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(sa.DateTime, nullable=False)
-    # Set when staff clear the table after this session's orders are finished
-    # (app/services/tables.py): the visit is over. Its bill stays readable until
-    # ``expires_at``; ordering does not.
+    # Set when the table goes to its next party and this session's orders were
+    # completed and paid (app/services/tables.py): the visit is over. Its bill
+    # stays readable until ``expires_at``; ordering does not.
     revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime, nullable=True)
 
     table: Mapped["RestaurantTable"] = relationship()  # noqa: F821

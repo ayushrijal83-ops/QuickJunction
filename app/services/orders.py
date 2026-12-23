@@ -39,7 +39,8 @@ from app.services.cart import MAX_QUANTITY_PER_ITEM, MIN_QUANTITY, get_available
 from app.services.errors import ValidationError
 from app.services.inventory import InventoryError, deduct_for_order, shortages
 from app.services.pricing import current_settings, price
-from app.services.tables import ACTIVE_ORDER_STATUSES, is_free_to_seat, release_table_if_idle
+from app.services.tables import (
+    ACTIVE_ORDER_STATUSES, end_finished_visits, is_free_to_seat, release_table_if_idle, takes_guest_orders)
 from app.services.access import authorize, authorize_actor
 from app.utils.clock import db_now
 from app.utils.permissions import Permission
@@ -123,17 +124,16 @@ def _lock_table_for_seating(table_id: int) -> None:
         raise CheckoutError({"table_id": [f"Table {name} is not free to seat right now. Choose another table."]})
 
 
-def _lock_table_for_guest(table_id: int) -> None:
+def _lock_table_for_guest(table_id: int, session_id: int) -> None:
     """The QR counterpart of ``_lock_table_for_seating``: a guest orders at
     the table they are sitting at, so an OCCUPIED table is fine (their own
     party, or another guest ordering separately); a free one becomes
-    OCCUPIED in ``checkout``. Reserved, cleaning and out-of-service tables,
-    and a deactivated QR code, are refused: those need a member of staff."""
+    OCCUPIED in ``checkout``. ``tables.takes_guest_orders`` is the rule."""
     table = db.session.execute(
         sa.select(RestaurantTable).where(RestaurantTable.id == table_id).with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one()
-    if table.status not in (TableStatus.AVAILABLE, TableStatus.OCCUPIED) or not table.qr_active:
+    if not takes_guest_orders(table, session_id):
         db.session.rollback()
         raise CheckoutError({"table_id": ["This table is not taking orders right now. Please ask our staff."]})
 
@@ -261,7 +261,7 @@ def checkout(
     source, table_id = resolve_order_channel(source, table_id)
     clean_notes = _clean_note(notes, limit=500, field="notes") if notes else None
     if table_session is not None:
-        _lock_table_for_guest(table_id)
+        _lock_table_for_guest(table_id, table_session.id)
     elif table_id is not None:
         _lock_table_for_seating(table_id)  # held until the commit below
     # Read before the order is built: a query here would autoflush a
@@ -307,7 +307,10 @@ def checkout(
             # The seating transition (AVAILABLE/RESERVED -> OCCUPIED), on the
             # row locked above. Freeing it again (CLEANING -> AVAILABLE) is a
             # staff action on the table board.
-            db.session.get(RestaurantTable, table_id).status = TableStatus.OCCUPIED
+            table = db.session.get(RestaurantTable, table_id)
+            if table.status is TableStatus.AVAILABLE:
+                end_finished_visits(table_id)  # a new party: the last one's QR visits are over
+            table.status = TableStatus.OCCUPIED
         commit_with(audit, order)
     except SQLAlchemyError:
         db.session.rollback()

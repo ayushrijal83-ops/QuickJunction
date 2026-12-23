@@ -144,6 +144,8 @@
 
   syncThemeButtons();
   initToasts();
+  // A script that adds a toast later (table_order.js) asks for its timer.
+  document.addEventListener("qj:toasts", initToasts);
 })();
 
 /* Self-recovering auto-refresh for live pages (kitchen, tables, order

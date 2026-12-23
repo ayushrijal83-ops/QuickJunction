@@ -82,8 +82,8 @@ fixed, each with a test that failed first:
   after the order. It is now claimed inside the order's transaction by a
   conditional UPDATE; cart edits use the same compare-and-swap.
 - **Visits never ended** (`revoked_at` was never set): the last party could
-  order to a cleared table, and a returning guest got the old bill. Setting a
-  table *Available* now ends finished visits; the bill stays readable.
+  order to a cleared table, and a returning guest got the old bill. A visit is
+  now over when its orders are completed and paid and the table is Available.
 - **HTTP 500 on downloads** for table names in Nepali script (header encoding).
 - **The kitchen note was lost** when an order was refused.
 - Guest pages are `no-store`; PDF money uses the same digit grouping as screens.
@@ -102,6 +102,22 @@ Tests (local, 2026-12-23): SQLite full suite on the final code, 5703 passed,
 race test included) and the QR tests pass. Guest pages checked in Chrome at
 390 px, light and dark. Not checked: real phones, the new staff panel in a
 browser, Redis tests. Installer not rebuilt.
+
+### Independent review of the above (2026-12-23, committed and pushed)
+
+A fresh reviewer found ten faults in the pushed hardening; all are fixed. The
+worst: a visit ended when orders were *completed*, so a seated guest was
+refused dessert and their unpaid first round dropped off the bill. Also: fast
+taps lost, Send racing a tap, one phone overwriting another's quantity, a page
+reload resending a refused order, notes lost on a deadlock or the rate limit,
+guest pages too wide with a long restaurant name. Rule: `tables.finished_visits`,
+`table_qr.visit_ended`, `tables.takes_guest_orders`. `static/js/table_order.js`
+has **no automated test** (checked by script in headless Chrome only).
+
+Tests (local): SQLite full suite 5715 passed, 104 skipped, 1 xfailed, 0 failed
+(run in batches: five or more parallel shards can exhaust this PC's memory).
+MySQL 8.0.46: concurrency and QR files, 70 passed. CI was green for `4bc7737`,
+which still has these ten faults: **build the installer from a later commit.**
 
 ## Next steps (in order)
 

@@ -329,7 +329,7 @@
   font-size: var(--qj-text-sm);
 }
 
-.qj-site .qj-footer .qj-brand { color: var(--qj-ink); }
+.qj-site .qj-footer .qj-brand { max-width: 100%; color: var(--qj-ink); }
 .qj-site .qj-footer a { color: var(--qj-ink); text-decoration-color: var(--qj-line-strong); }
 .qj-site .qj-footer a:hover { color: var(--qj-brand); }
 .qj-site .qj-footer .text-white-50 { color: var(--qj-brand) !important; }

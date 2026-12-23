@@ -11,10 +11,10 @@ Three things, kept apart on purpose:
    guest pages resolve the session from that secret alone -- never from a
    table id or order id in the URL -- so a guest reaches only their own
    session's cart, orders and bill. Sessions expire after
-   ``SESSION_LIFETIME``. When staff clear the table for the next party
-   (``tables.end_finished_visits``) the visit ends: the guest can still read
-   and download that bill, but no longer order, and the next scan starts a
-   fresh session. With shared sessions switched on, a guest may hand
+   ``SESSION_LIFETIME``. Once the guest's orders are completed and paid and
+   staff free the table, the visit ends (``visit_ended``): the guest can still
+   read and download that bill, but no longer order, and the next scan starts
+   a fresh session. With shared sessions switched on, a guest may hand
    their session link to others at the table (explicit membership: whoever
    holds the secret); otherwise each phone orders and pays on its own.
 3. **Orders and bills.** A guest order goes through ``orders.checkout`` -- the
@@ -36,6 +36,7 @@ from decimal import Decimal
 
 import sqlalchemy as sa
 from flask import current_app
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from app.extensions import db
@@ -51,6 +52,7 @@ from app.services.audit import record_event
 from app.services.errors import ValidationError
 from app.services.orders import MAX_DISTINCT_LINES, MAX_QUANTITY_PER_ITEM, CheckoutError, checkout
 from app.services.restaurant import get_restaurant
+from app.services.tables import finished_visits
 from app.services.tables import new_qr_token as new_token
 from app.utils.clock import db_now
 from app.utils.formatting import money
@@ -261,11 +263,25 @@ def session_for(secret: str | None) -> TableSession | None:
     return session
 
 
+def visit_ended(session: TableSession) -> bool:
+    """The party has left: recorded when the table was given to the next one
+    (``tables.end_finished_visits``), or plain to see now, because the table is
+    free and everything this session ordered is completed and paid."""
+    return session.revoked_at is not None or (
+        session.table.status is TableStatus.AVAILABLE and session.id in finished_visits([session.id]))
+
+
+def cart_mark(session: TableSession) -> str:
+    """Names the exact cart a page shows, so an order form can say which cart
+    its sender reviewed."""
+    return hashlib.sha256((session.cart_json or "").encode()).hexdigest()[:16]
+
+
 def ordering_closed(session: TableSession) -> str | None:
     """Why this session cannot order at all, in words for the guest, or
     ``None``. (Whether the *table* is taking orders is decided at checkout,
     under its row lock.)"""
-    if session.revoked_at is not None:
+    if visit_ended(session):
         return "This visit has ended. Scan the code on your table to start a new order."
     if not settings()["qr_ordering_enabled"]:
         return "Ordering from the table is switched off. Please ask our staff."
@@ -300,13 +316,18 @@ def _swap_cart(session_id: int, seen: str | None, new: str | None) -> bool:
     ).rowcount == 1
 
 
-def set_quantity(session: TableSession, menu_item_id, quantity) -> None:
+def set_quantity(session: TableSession, menu_item_id, quantity, was=None) -> None:
     """Add, change or (quantity 0) remove one line. Bounds match checkout's;
-    prices are never stored here -- checkout reads the live menu."""
+    prices are never stored here -- checkout reads the live menu.
+
+    ``was`` is the quantity the guest's page showed. If the dish has another
+    quantity by now, someone sharing the bill changed it: refuse and show the
+    new number instead of overwriting their choice."""
     if closed := ordering_closed(session):
         raise TableQRError({"cart": [closed]})
     try:
         item_id, quantity = int(menu_item_id), int(quantity)
+        was = None if was is None else int(was)
     except (TypeError, ValueError):
         raise TableQRError({"cart": ["Choose a dish and a quantity."]})
     if item_id <= 0 or quantity < 0 or quantity > MAX_QUANTITY_PER_ITEM:
@@ -314,6 +335,11 @@ def set_quantity(session: TableSession, menu_item_id, quantity) -> None:
     session_id = session.id
     for _ in range(5):
         seen, cart = session.cart_json, get_cart(session)
+        now = cart.get(str(item_id), 0)
+        if now == quantity:
+            return
+        if was is not None and was != now:
+            raise TableQRError({"cart": ["This dish was just changed on another phone. Please check the quantity."]})
         if quantity == 0:
             cart.pop(str(item_id), None)
         else:
@@ -321,8 +347,6 @@ def set_quantity(session: TableSession, menu_item_id, quantity) -> None:
                 raise TableQRError({"cart": ["Your order has too many different dishes."]})
             cart[str(item_id)] = quantity
         new = json.dumps(cart) if cart else None
-        if new == seen:
-            return
         # End the read transaction first, so the UPDATE is judged against what
         # others have committed; both branches leave ``session`` to be re-read.
         db.session.rollback()
@@ -334,7 +358,7 @@ def set_quantity(session: TableSession, menu_item_id, quantity) -> None:
 
 
 def place_order(session: TableSession, client_token: str, notes: str | None = None, *,
-                ip_address=None, user_agent=None) -> tuple[Order, bool]:
+                reviewed: str | None = None, ip_address=None, user_agent=None) -> tuple[Order, bool]:
     """Place the session's cart as a dine-in order at its table. Returns
     ``(order, created)``: a resubmitted form (same ``client_token``) gets the
     order it already created, never a second one.
@@ -342,7 +366,9 @@ def place_order(session: TableSession, client_token: str, notes: str | None = No
     The cart is claimed (emptied) *inside* the order's transaction, before
     checkout: two phones sending one shared cart at the same moment get one
     order, a crash cannot leave a sent cart behind to be sent again, and a
-    refused order puts the cart back untouched."""
+    refused order puts the cart back untouched. ``reviewed`` is the
+    ``cart_mark`` of the page Send was pressed on: a cart changed since then is
+    shown again, not sent."""
     if not client_token or len(client_token) > 64:
         raise CheckoutError({"cart": ["This order form has expired. Please review your order again."]})
     session_id, table_id = session.id, session.table_id
@@ -358,6 +384,9 @@ def place_order(session: TableSession, client_token: str, notes: str | None = No
     seen, cart = session.cart_json, get_cart(session)
     if not cart:
         raise CheckoutError({"cart": ["Your order is empty."]})
+    if reviewed is not None and reviewed != cart_mark(session):
+        raise CheckoutError({"cart": ["Your order has changed since you opened this page. "
+                                      "Please check it and send it again."]})
 
     def audit(order):
         return record_event(AuditEvent.ORDER_CREATED, success=True, user_id=None, ip_address=ip_address,
@@ -365,17 +394,22 @@ def place_order(session: TableSession, client_token: str, notes: str | None = No
                                                              "channel": "qr", "table_id": table_id})
 
     db.session.rollback()          # a fresh transaction: the claim must see what others committed
-    if not _swap_cart(session_id, seen, None):
+    try:
+        claimed = _swap_cart(session_id, seen, None)
+        order = checkout(None, cart, OrderSource.DINE_IN, table_id, audit=audit,
+                         table_session=session, notes=notes, client_token=client_token) if claimed else None
+    except ValidationError:
+        db.session.rollback()      # some refusals come before checkout writes: undo the claim
+        raise
+    except SQLAlchemyError:        # a deadlock or lock timeout: nothing was kept, so it is safe to try again
+        db.session.rollback()
+        current_app.logger.exception("QR order for table %s could not be placed", table_id)
+        raise CheckoutError({"cart": ["Could not place your order. Please try again."]})
+    if order is None:
         db.session.rollback()
         if (existing := already_placed()) is not None:      # the other half of a double tap won
             return existing, False
         raise CheckoutError({"cart": ["This order was just sent or changed on another phone. Please check it again."]})
-    try:
-        order = checkout(None, cart, OrderSource.DINE_IN, table_id, audit=audit,
-                         table_session=session, notes=notes, client_token=client_token)
-    except ValidationError:
-        db.session.rollback()      # some refusals come before checkout writes: undo the claim
-        raise
     return order, True
 
 

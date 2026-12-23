@@ -587,6 +587,7 @@ def test_clearing_the_table_ends_the_visit_but_keeps_its_bill(app, w):
     _order(guest, w.item, 1)
     (order,) = _guest_orders(w.table)
     _finish(order, staff)
+    _pay(order, staff)
     guest.get(f"/t/{w.table.qr_token}")                      # still at the table: the same visit
     assert f"Bill no. {order.id}" in _bill_for(guest)
     _clear_table(w.table, staff)
@@ -667,3 +668,173 @@ def test_staff_see_the_guests_other_orders_and_what_they_owe(app, w, client):
     assert "This guest&#39;s bill" in page or "This guest's bill" in page
     assert f"/staff/orders/{second.id}\"" in page and f"/staff/orders/{stranger.id}\"" not in page
     assert f"{first.total + second.total:,.2f}" in page
+
+
+# ======================================================================================
+# When a visit ends, and what a shared or stale page may do (review, 2026-12-23)
+# ======================================================================================
+
+
+def _pay(order, staff):
+    _db.session.expire_all()
+    order = _db.session.get(Order, order.id)
+    return record_ledger_payment(order, str(order.total - order.amount_settled), "cash", staff)
+
+
+def test_a_seated_guest_can_order_again_and_keeps_one_bill_until_it_is_paid(app, w, client):
+    """Completed means the food is out, not that the party has gone."""
+    guest, staff = _guest(app), w.accounts["staff"]
+    _scan(guest, w.table)
+    _order(guest, w.item, 1)
+    (first,) = _guest_orders(w.table)
+    _finish(first, staff)
+    _db.session.expire_all()
+    assert w.table.status is TableStatus.CLEANING                    # by itself: nobody left
+    assert "taking orders just now" not in guest.get("/t/menu").get_data(as_text=True)
+    assert _order(guest, w.item, 2)[0].status_code == 302            # dessert
+    first, second = _guest_orders(w.table)
+    assert w.table.status is TableStatus.OCCUPIED
+
+    _finish(second, staff)
+    _clear_table(w.table, staff)                                     # freed too early, still unpaid
+    _scan(guest, w.table)
+    page = _bill_for(guest)
+    assert f"Bill no. {first.id}" in page and f"Bill no. {second.id}" in page
+    assert _order(guest, w.item, 1)[0].status_code == 302
+    third = _guest_orders(w.table)[-1]
+    _as(client, staff)
+    detail = client.get(f"/staff/orders/{third.id}", headers=HTML).get_data(as_text=True)
+    assert f"/staff/orders/{first.id}\"" in detail                   # staff still see what is owed
+
+
+def test_a_table_being_cleaned_still_refuses_a_guest_who_never_ordered(app, w):
+    seated, newcomer = _guest(app), _guest(app)
+    _scan(seated, w.table)
+    _scan(newcomer, w.table)
+    _order(seated, w.item, 1)
+    _finish(_guest_orders(w.table)[0], w.accounts["staff"])
+    assert "taking orders just now" in newcomer.get("/t/menu").get_data(as_text=True)
+    assert _order(newcomer, w.item, 1)[0].status_code == 400
+
+
+def test_a_guest_whose_only_order_was_cancelled_can_order_something_else(app, w):
+    guest, staff = _guest(app), w.accounts["staff"]
+    _scan(guest, w.table)
+    _order(guest, w.item, 1)
+    update_order_status(_guest_orders(w.table)[0], OrderStatus.CANCELLED, actor=staff)
+    assert _order(guest, w.item, 2)[0].status_code == 302
+    update_order_status(_guest_orders(w.table)[-1], OrderStatus.CANCELLED, actor=staff)
+    _clear_table(w.table, staff)
+    assert "visit has ended" not in guest.get("/t/menu").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("last_step", ["complete", "pay"])
+def test_a_table_freed_before_the_last_step_still_ends_the_visit(app, w, last_step):
+    from app.services.tables import change_table_status
+
+    guest, staff = _guest(app), w.accounts["staff"]
+    _scan(guest, w.table)
+    _order(guest, w.item, 1)
+    (order,) = _guest_orders(w.table)
+    steps = [lambda: _pay(order, staff), lambda: _finish(order, staff)]
+    if last_step == "pay":
+        steps.reverse()
+    steps[0]()
+    _db.session.expire_all()
+    change_table_status(w.table, "available", actor=staff)
+    assert "visit has ended" not in guest.get("/t/menu").get_data(as_text=True)
+    steps[1]()
+    _db.session.expire_all()
+    assert "visit has ended" in guest.get("/t/menu").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("next_party", ["guest", "staff", "board"])
+def test_the_next_party_shuts_the_last_ones_phone_out_for_good(app, w, next_party):
+    from app.services.orders import place_staff_order
+    from app.services.tables import change_table_status
+
+    gone, staff = _guest(app), w.accounts["staff"]
+    _scan(gone, w.table)
+    _order(gone, w.item, 1)
+    (order,) = _guest_orders(w.table)
+    payment = _pay(order, staff)
+    _finish(order, staff)
+    refund_ledger_payment(payment, "10.00", "cold soup", w.accounts["admin"])  # settled all the same
+    _clear_table(w.table, staff)
+    if next_party == "guest":
+        newcomer = _guest(app)
+        _scan(newcomer, w.table)
+        _order(newcomer, w.item, 1)
+    elif next_party == "staff":
+        place_staff_order(staff, {str(w.item.id): 1}, "dine_in", w.table.id)
+    else:
+        change_table_status(w.table, "occupied", actor=staff)
+    _db.session.expire_all()
+    assert w.table.status is TableStatus.OCCUPIED                    # no longer free: must be remembered
+    assert "visit has ended" in gone.get("/t/menu").get_data(as_text=True)
+    ended = _db.session.query(TableSession).filter(TableSession.revoked_at.isnot(None)).all()
+    assert [s.id for s in ended] == [order.table_session_id]
+
+
+def test_a_stale_page_does_not_overwrite_the_other_phones_quantity(app, w):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    form = _token(guest)
+    _add(guest, w.item, 3)                                           # the other phone
+    tap = {"csrf_token": form, "menu_item_id": w.item.id, "quantity": 1, "was": 0}   # still showing "Add"
+    page = guest.post("/t/cart", data=tap, follow_redirects=True).get_data(as_text=True)
+    assert "changed on another phone" in page and 'name="was" value="3"' in page
+    session = _db.session.query(TableSession).one()
+    assert table_qr.get_cart(session) == {str(w.item.id): 3}
+    guest.post("/t/cart", data={**tap, "quantity": 4, "was": 3})
+    _db.session.expire_all()
+    assert table_qr.get_cart(session) == {str(w.item.id): 4}
+
+
+def test_only_the_cart_the_guest_reviewed_is_sent(app, w):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    form = _token(guest)
+    _add(guest, w.item, 1)
+    mark = re.search(r'name="cart_mark" value="([^"]+)"', guest.get("/t/order").get_data(as_text=True)).group(1)
+    _add(guest, w.item, 9)                                           # someone else at the table
+    send = {"csrf_token": form, "client_token": "r" * 32, "cart_mark": mark, "notes": "no nuts"}
+    refused = guest.post("/t/order", data=send)
+    page = refused.get_data(as_text=True)
+    assert refused.status_code == 400 and "has changed since" in page and "no nuts" in page
+    assert not _guest_orders(w.table)
+    fresh = re.search(r'name="cart_mark" value="([^"]+)"', page).group(1)
+    assert guest.post("/t/order", data={**send, "cart_mark": fresh}).status_code == 302
+    assert _guest_orders(w.table)[0].items[0].quantity == 9
+
+
+def test_a_database_deadlock_keeps_the_cart_and_the_note(app, w, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    guest = _guest(app)
+    _scan(guest, w.table)
+    form = _token(guest)
+    _add(guest, w.item, 2)
+
+    def deadlock(*args, **kwargs):
+        raise OperationalError("UPDATE", {}, Exception(1213, "Deadlock found"))
+
+    send = {"csrf_token": form, "client_token": "d" * 32, "notes": "no nuts"}
+    with monkeypatch.context() as patch:
+        patch.setattr("app.services.orders._lock_table_for_guest", deadlock)
+        refused = guest.post("/t/order", data=send)
+    assert refused.status_code == 400 and "no nuts" in refused.get_data(as_text=True)
+    assert guest.post("/t/order", data=send).status_code == 302
+    assert _guest_orders(w.table)[0].items[0].quantity == 2
+
+
+def test_the_order_limit_keeps_the_note(app, w):
+    guest = _guest(app)
+    _scan(guest, w.table)
+    form = _token(guest)
+    for _ in range(8):
+        guest.post("/t/order", data={"csrf_token": form, "client_token": "x"})
+    _add(guest, w.item, 1)
+    limited = guest.post("/t/order", data={"csrf_token": form, "client_token": "y", "notes": "no nuts"})
+    assert limited.status_code == 429 and "Retry-After" in limited.headers
+    assert "no nuts" in limited.get_data(as_text=True) and not _guest_orders(w.table)

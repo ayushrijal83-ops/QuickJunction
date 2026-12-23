@@ -108,21 +108,29 @@ because guests' phones do not have the restaurant's certificate installed
 The guest's session lasts 8 hours on that phone. Scanning again on the same
 phone at the same table keeps it; a different table starts a new one.
 
-**When the visit ends.** Once a guest's orders are all finished and staff set
-the table back to *Available*, that visit is over: the guest can still read
-and download the bill, but cannot order to the table any more, and their next
-scan starts a new, empty bill. Freeing a table while food is still coming
-ends nothing. So **mark tables Available when the party has left**; it is what
-separates lunch from dinner. A guest who scans again after that no longer has
-the old bill on the phone (staff can reprint it).
+**When the visit ends.** When everything the guest ordered is completed *and
+paid*, and the table is *Available*, in whichever order those happen. The
+guest can still read and download the bill, but cannot order to the table any
+more, and their next scan starts a new, empty bill. So **mark tables Available
+when the party has left**; it is what separates lunch from dinner. A guest who
+scans again after that no longer has the old bill on the phone (staff can
+reprint it).
+
+Completing an order does not end the visit: the table goes to *Cleaning* by
+itself, but a guest who has already ordered there can still order dessert,
+which sets it back to *Occupied*. A guest who has not ordered yet has to wait
+until staff set the table to *Available*. A bill that is still unpaid stays
+open, with every order on it, until it is paid or the 8 hours are over.
 
 **One bill, several orders.** A guest who orders in rounds has one bill but
 several order numbers. Staff see them together under *This guest's bill* on
 each order page, with the total still due; each order is paid on its own page.
 
-**Shared bills.** Phones sharing a session share one cart. Edits made at the
-same moment are both kept, and if two people press *Send* together the
-kitchen gets one order; the other phone is told to check again.
+**Shared bills.** Phones sharing a session share one cart. Edits to different
+dishes at the same moment are both kept; a tap on a dish someone else has just
+changed is refused and shows the new quantity. *Send* sends only the cart that
+phone was showing: if it has changed since, the guest is asked to check it
+again. If two people press *Send* together the kitchen gets one order.
 
 ### What the PDF does not contain yet
 
@@ -183,7 +191,8 @@ and a retry completes. MySQL alters the tables in place.
 
 ## Verified, and not yet verified
 
-Automated: 31 tests in `tests/test_qr_ordering.py`, 8 in
+Automated: `tests/test_qr_ordering.py`, a shared-cart and table-turnover race
+test on real MySQL in `tests/test_mysql_concurrency.py`, 8 tests in
 `tests/test_qr_ordering_migration.py`, 2 more in `tests/test_lan_access.py`
 (the HTTP listener routing guest pages, and a guest scanning through the real
 listener on this PC's LAN address). **Not yet verified on real phones:**

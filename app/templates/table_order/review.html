@@ -17,7 +17,7 @@
     {% else %}{% set gone = gone_items.get(line.menu_item_id) %}
     <li class="qj-guest-line text-danger">
       <span>{% if gone %}<span lang="{{ localized(gone).lang }}">{{ localized(gone).name }}</span> has{% else %}A dish in your order has{% endif %} just sold out &mdash; remove it to continue.</span>
-      <form method="post" action="{{ url_for('table_order.cart') }}" data-cart-form="#guest-lines,#guest-send,#guest-order-tab">
+      <form method="post" action="{{ url_for('table_order.cart') }}" data-cart-form="#guest-lines,#guest-send,#guest-order-tab" data-cart-page="{{ url_for('table_order.review') }}">
         <input type="hidden" name="csrf_token" value="{{ form_token }}">
         <input type="hidden" name="menu_item_id" value="{{ line.menu_item_id }}">
         <input type="hidden" name="next" value="review">
@@ -34,12 +34,13 @@
   </dl>
   <p class="small text-secondary mb-0 mt-2">Prices are confirmed by the restaurant when you send the order.</p>
 </div>
-<form method="post" action="{{ url_for('table_order.place') }}">
+<form method="post" action="{{ url_for('table_order.place') }}" data-cart-send>
   <input type="hidden" name="csrf_token" value="{{ form_token }}">
   <input type="hidden" name="client_token" value="{{ client_token }}">
   <label class="form-label" for="notes">Notes for the kitchen (allergies, no onions&hellip;)</label>
   <textarea class="form-control mb-3" id="notes" name="notes" maxlength="500" rows="2">{{ notes }}</textarea>
   <div id="guest-send">
+    <input type="hidden" name="cart_mark" value="{{ cart_mark }}">
     <button class="btn btn-primary btn-lg w-100" type="submit" data-submit-once{% if cart.has_unavailable or closed %} disabled{% endif %}>Send order to the kitchen</button>
   </div>
 </form>

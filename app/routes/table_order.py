@@ -28,7 +28,8 @@ from app.services.errors import ValidationError
 from app.services.menu import list_public_categories, list_public_menu_items
 from app.services.pricing import preview
 from app.services.restaurant import get_restaurant
-from app.utils.errors import render_error, render_rate_limited
+from app.services.tables import takes_guest_orders
+from app.utils.errors import render_error, render_rate_limited, with_retry_after
 from app.utils.headers import set_download_name
 from app.utils.ratelimit import qr_order_limiter, qr_scan_limiter
 from app.utils.request_meta import client_ip, user_agent
@@ -84,7 +85,8 @@ def _flash_errors(exc: ValidationError) -> None:
 
 def _page(template: str, session, **context):
     return render_template(template, table_session=session, table=session.table,
-                           closed=table_qr.ordering_closed(session),
+                           closed=table_qr.ordering_closed(session), visit_ended=table_qr.visit_ended(session),
+                           table_open=takes_guest_orders(session.table, session.id),
                            guest_cart_count=sum(table_qr.get_cart(session).values()),
                            max_quantity=table_qr.MAX_QUANTITY_PER_ITEM,
                            restaurant=get_restaurant(), qr_settings=table_qr.settings(),
@@ -104,7 +106,7 @@ def scan(token: str):
     if table is None:
         return render_template("table_order/invalid.html"), 404
     current = _session()
-    if current is not None and current.table_id == table.id and current.revoked_at is None:
+    if current is not None and current.table_id == table.id and not table_qr.visit_ended(current):
         return redirect(url_for("table_order.menu"))
     secret, _ = table_qr.start_session(table)
     return _set_cookie(redirect(url_for("table_order.menu")), secret)
@@ -135,7 +137,8 @@ def cart():
     session = _require_session()
     _check_form()
     try:
-        table_qr.set_quantity(session, request.form.get("menu_item_id"), request.form.get("quantity"))
+        table_qr.set_quantity(session, request.form.get("menu_item_id"), request.form.get("quantity"),
+                              request.form.get("was"))
     except ValidationError as exc:
         _flash_errors(exc)
     if request.form.get("next") == "review":
@@ -154,7 +157,8 @@ def _review(session, notes: str = ""):
     tax_rate, tax_amount, total = preview(cart.subtotal)  # display only; checkout recomputes
     gone = [line.menu_item_id for line in cart.lines if not line.available]
     gone_items = {i.id: i for i in db.session.query(MenuItem).filter(MenuItem.id.in_(gone))} if gone else {}
-    return _page("table_order/review.html", session, cart=cart, gone_items=gone_items, notes=notes, tax_rate=tax_rate, tax_amount=tax_amount,
+    return _page("table_order/review.html", session, cart=cart, gone_items=gone_items, notes=notes,
+                 tax_rate=tax_rate, tax_amount=tax_amount, cart_mark=table_qr.cart_mark(session),
                  estimated_total=total, client_token=secrets.token_urlsafe(24))
 
 
@@ -163,17 +167,20 @@ def place():
     session = _require_session()
     _check_form()
     decision = qr_order_limiter.attempt(str(session.id))
+    # Never a redirect or an error page: the note may be an allergy, and must
+    # survive every refusal.
+    notes = request.form.get("notes", "")[:500]
     if not decision.allowed:
-        return render_rate_limited("You're placing orders too quickly. Please wait a moment.", decision)
+        flash("You're placing orders too quickly. Please wait a moment.", "error")
+        return with_retry_after(_review(session, notes=notes), decision)
     try:
         order, created = table_qr.place_order(session, request.form.get("client_token", ""),
-                                              request.form.get("notes"), ip_address=client_ip(),
-                                              user_agent=user_agent())
+                                              notes, reviewed=request.form.get("cart_mark"),
+                                              ip_address=client_ip(), user_agent=user_agent())
     except ValidationError as exc:
         db.session.rollback()
         _flash_errors(exc)
-        # Not a redirect: the note may be an allergy, and must survive a refusal.
-        return _review(session, notes=request.form.get("notes", "")[:500]), 400
+        return _review(session, notes=notes), 400
     flash(f"Order #{order.id} sent to the kitchen." if created else f"Order #{order.id} was already sent.",
           "success")
     return redirect(url_for("table_order.bill"))

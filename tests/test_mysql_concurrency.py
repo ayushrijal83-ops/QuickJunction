@@ -750,13 +750,15 @@ def test_two_orders_racing_to_complete_cannot_oversell_a_scarce_ingredient(app, 
 
 def test_shared_qr_cart_under_real_concurrency(app, db):
     """Phones sharing one guest session (app/services/table_qr.py): one cart
-    sent twice at once is one order, two edits at once are both kept, and
-    clearing the table while a guest orders never deadlocks."""
+    sent twice at once is one order, edits to two dishes at once are both kept
+    and to one dish never overwrite each other. Then the table changes hands
+    while a new guest orders: the last party's visit is over, the new one's is
+    not, and nothing deadlocks."""
     from app.models.restaurant_table import RestaurantTable, TableStatus
     from app.models.restaurant_profile import RestaurantProfile
     from app.models.table_session import TableSession
     from app.services import table_qr
-    from app.services.tables import change_table_status
+    from app.services.tables import TableError, change_table_status
     from tests.authz_baseline_world import build_world
 
     world = build_world()
@@ -775,12 +777,20 @@ def test_shared_qr_cart_under_real_concurrency(app, db):
                 return "refused"
         return act
 
-    def edit(session_id, dish):
-        return lambda: table_qr.set_quantity(_db.session.get(TableSession, session_id), dish, 1)
+    def edit(session_id, dish, quantity=1, was=None):
+        def act():
+            try:
+                return table_qr.set_quantity(_db.session.get(TableSession, session_id), dish, quantity, was)
+            except table_qr.TableQRError:
+                return "refused"
+        return act
 
-    def clear():
-        change_table_status(_db.session.get(RestaurantTable, table_id), "available")
-        return "cleared"
+    def seat():
+        try:
+            change_table_status(_db.session.get(RestaurantTable, table_id), "occupied")
+            return "seated"
+        except TableError:                              # the guest's order got there first
+            return "taken"
 
     def fresh_session():
         _db.session.rollback()
@@ -797,6 +807,8 @@ def test_shared_qr_cart_under_real_concurrency(app, db):
         session = _db.session.get(TableSession, session_id)
         assert set(table_qr.get_cart(session)) == {str(item_id), str(item_id + 5000)}
         table_qr.set_quantity(session, item_id + 5000, 0)
+        results = _race(app, edit(session_id, item_id, 2, was=1), edit(session_id, item_id, 5, was=1))
+        assert sorted(map(str, results)) == ["None", "refused"], results
 
         results = _race(app, send(session_id, f"{n}-a"), send(session_id, f"{n}-b"))
         assert sorted(map(str, results)) == ["created", "refused"], results
@@ -807,10 +819,18 @@ def test_shared_qr_cart_under_real_concurrency(app, db):
         results = _race(app, send(session_id, f"{n}-same"), send(session_id, f"{n}-same"))
         assert sorted(map(str, results)) == ["created", "repeat"], results
 
-        for order in orders(session_id):                 # finished: clearing the table ends this visit
-            order.status = OrderStatus.COMPLETED
-        table_qr.set_quantity(_db.session.get(TableSession, session_id), item_id, 1)
-        _db.session.get(RestaurantTable, table_id).status = TableStatus.OCCUPIED
+        for order in orders(session_id):                 # served, paid, and the table freed
+            order.status, order.amount_settled = OrderStatus.COMPLETED, order.total
+        _db.session.get(RestaurantTable, table_id).status = TableStatus.AVAILABLE
         _db.session.commit()
-        results = _race(app, send(session_id, f"{n}-late"), clear)
-        assert "cleared" in results and set(map(str, results)) <= {"cleared", "created", "refused"}, results
+        newcomer_id = fresh_session()
+        table_qr.set_quantity(_db.session.get(TableSession, newcomer_id), item_id, 1)
+        results = _race(app, send(newcomer_id, f"{n}-new"), seat)
+        assert "created" in results and set(map(str, results)) <= {"created", "seated", "taken"}, results
+        _db.session.rollback()
+        assert _db.session.get(TableSession, session_id).revoked_at is not None
+        assert _db.session.get(TableSession, newcomer_id).revoked_at is None
+        assert _db.session.get(RestaurantTable, table_id).status is TableStatus.OCCUPIED
+        for order in orders(newcomer_id):                # leave the table idle for the next round
+            order.status = OrderStatus.CANCELLED
+        _db.session.commit()

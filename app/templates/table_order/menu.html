@@ -4,8 +4,8 @@
 <h1 class="h4 mb-3"><i class="bi bi-geo-alt-fill text-primary me-1" aria-hidden="true"></i>You're ordering from {{ table.label }}.</h1>
 {% if closed %}
   <div class="alert alert-warning" role="alert">{{ closed }}
-    {% if table_session.revoked_at %}<a class="alert-link" href="{{ url_for('table_order.bill') }}">See your bill</a>{% endif %}</div>
-{% elif table.status.value not in ("available", "occupied") %}
+    {% if visit_ended %}<a class="alert-link" href="{{ url_for('table_order.bill') }}">See your bill</a>{% endif %}</div>
+{% elif not table_open %}
   <div class="alert alert-warning" role="alert">This table isn't taking orders just now. Please ask our staff before you order.</div>
 {% endif %}
 
